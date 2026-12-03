@@ -1,0 +1,67 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Ventana principal. Avalonia + tema Classic (aspecto Windows 9x, liviano) para que la misma
+         interfaz corra en Windows 10, Windows 11 y Linux.
+         - net10.0-windows: habla con Nexo.Service por el named pipe (Nexo.Ipc es solo Windows).
+         - net10.0: la misma ventana para Linux. El servicio aun no existe alli, y la ventana lo dice:
+           nunca muestra «todo en orden» si no lo sabe. -->
+    <OutputType>WinExe</OutputType>
+    <TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Nexo.Ui.Desktop</RootNamespace>
+    <AssemblyName>nexo-desktop</AssemblyName>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+    <!-- Logo: fuente unica en assets/brand (no se modifica, solo se referencia). -->
+    <ApplicationIcon>../../assets/brand/png/windows/nexo.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="../../assets/brand/png/windows/nexo.ico" Link="Assets/nexo.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="nexo-desktop-demo" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.0" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.0" />
+    <!-- Dependencia transitiva de Avalonia con vulnerabilidad alta (GHSA-xrw6-gwf8-vvr9) en 0.21.2; se fija la corregida. -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
+    <PackageReference Include="Classic.Avalonia.Theme" Version="11.3.0.3" />
+  </ItemGroup>
+
+  <!-- Del nucleo de la bandeja se reutiliza lo que no depende de Windows: el estado y la maquina de estados
+       (la misma regla de «nunca decir todo en orden si no se sabe»). -->
+  <ItemGroup>
+    <Compile Include="..\Nexo.Ui.Tray\Nucleo\InstantaneaDelServicio.cs" Link="Compartido\InstantaneaDelServicio.cs" />
+    <Compile Include="..\Nexo.Ui.Tray\Nucleo\ModeloDeBandeja.cs" Link="Compartido\ModeloDeBandeja.cs" />
+    <Compile Include="..\Nexo.Ui.Tray\Nucleo\RevisionDeLoNoVisto.cs" Link="Compartido\RevisionDeLoNoVisto.cs" />
+  </ItemGroup>
+
+  <!-- Las reglas de las revisiones de seguridad (cuentas, Wi-Fi, aplicaciones) son portables y corren en el propio proceso de la ventana,
+       con el usuario: no pasan por el servicio (winget necesita sesion de usuario y nada de esto necesita privilegios). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Nexo.Modules.Threats\Nexo.Modules.Threats.csproj" />
+    <!-- La boveda de contraseñas tambien corre en el proceso de la ventana (jamas por el servicio, que es SYSTEM). -->
+    <ProjectReference Include="..\Nexo.Modules.Identity\Nexo.Modules.Identity.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <ProjectReference Include="..\Nexo.Modules.Threats.Windows\Nexo.Modules.Threats.Windows.csproj" />
+    <ProjectReference Include="..\Nexo.Ipc\Nexo.Ipc.csproj" />
+    <!-- Eventos de sesion de Windows (bloqueo, suspension) para bloquear la boveda; paquete oficial de Microsoft, gratuito. -->
+    <PackageReference Include="Microsoft.Win32.SystemEvents" Version="11.0.0" />
+    <Compile Include="..\Nexo.Ui.Tray\Nucleo\Instantanea.cs" Link="Compartido\Instantanea.cs" />
+    <!-- Las acciones que cambian algo van por el mismo codigo que la bandeja: vista previa, token y aprobacion (UAC). -->
+    <Compile Include="..\Nexo.Ui.Tray\Nucleo\AccionesDelServicio.cs" Link="Compartido\AccionesDelServicio.cs" />
+    <Compile Include="..\Nexo.Ui.Tray\Nucleo\LanzadorElevado.cs" Link="Compartido\LanzadorElevado.cs" />
+    <Compile Include="..\Nexo.Ui.Tray\Nucleo\UbicacionSegura.cs" Link="Compartido\UbicacionSegura.cs" />
+  </ItemGroup>
+
+</Project>

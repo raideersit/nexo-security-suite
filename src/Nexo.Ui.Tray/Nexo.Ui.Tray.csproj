@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Bandeja del sistema (Salida 0). WinForms y no WPF: NotifyIcon es lo unico que hace falta y no
+         trae dependencias; la logica vive en Nucleo/ (sin interfaz) para poder probarla. -->
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Nexo.Ui.Tray</RootNamespace>
+    <AssemblyName>nexo-tray</AssemblyName>
+    <ApplicationIcon>../../assets/brand/png/windows/nexo.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- El logo va dentro del ejecutable; la bandeja le dibuja encima el punto de estado. -->
+    <EmbeddedResource Include="../../assets/brand/png/windows/nexo.ico" LogicalName="nexo.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="nexo-tray-demo" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Nexo.Ipc\Nexo.Ipc.csproj" />
+  </ItemGroup>
+
+</Project>

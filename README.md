@@ -1,0 +1,270 @@
+<p align="center">
+  <img src="assets/brand/png/nexo-logo-256.png" alt="Logo de Nexo Security Suite" width="160">
+</p>
+
+# Nexo Security Suite
+
+**Suite de higiene y monitoreo de seguridad para Windows 10/11.** Complementa a Microsoft Defender; **no lo reemplaza y no debe usarse como única protección.Tambien se encuentra disponible como aplicación de celular disponible para sistemas operativos android (aún se encuentra en desarrollo esta)*
+
+Proyecto personal de raideersit. No quiero que sea un producto comercial.
+
+> **Sobre cómo se hizo.** El desarrollo de este proyecto (código, pruebas y documentación) lo hizo Claude, el asistente de IA de Anthropic, y yo solo fui el *vibe coding*: dirigí el trabajo, decidí qué construir y probé el resultado en mi equipo. Este repositorio es la entrega final; el trabajo se hizo en [`nexo-security-suite-historial`](https://github.com/raideersit/nexo-security-suite-historial), donde queda el historial completo.
+
+*Última revisión de este README: 2026-12-03.*
+
+---
+
+## Qué es y qué no es
+
+| Sí es                                                                         | No es                                                                                                                 |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Limpieza de disco con vista previa y confirmación                             | Un antivirus que bloquee en tiempo real (el análisis al vuelo solo detecta y avisa, después de escribirse el archivo) |
+| Detección de duplicados por contenido (basura en teoría)                                         | Un motor de firmas propio (el escaneo usa ClamAV)                                                                     |
+| Firewall por aplicación y modo sigiloso (verificado contra el Firewall real)  | Un complemento y remplazo de Windows Defender                                                                                      |
+| Historial navegable de eventos en Obsidian                                    | Software con detección de rootkits                                                                                    |
+
+Todo funciona en **modo usuario**. Sin un driver de kernel firmado —fuera de alcance para un proyecto individual— el sistema **detecta y reacciona**, pero no puede **prevenir**. Esa limitación está documentada, no escondida.
+
+---
+
+## Estado
+
+| Módulo                                                                             | Estado                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Nexo.Reports` — notas markdown + vault de Obsidian                                | ✅ Implementado y verificado                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `Nexo.Modules.Cleanup` — limpieza y duplicados                                     | ✅ Implementado y verificado                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `Nexo.Modules.Cleanup` — triturador, inicio, S.M.A.R.T.                            | ✅ Implementado; verificado en Windows salvo lo listado abajo                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `Nexo.Modules.Threats` — firewall por aplicación y modo sigiloso                   | ✅ Implementado y verificado contra el Firewall de Windows real                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `Nexo.Modules.Threats` — escaneo bajo demanda y cuarentena (clamd)                 | ✅ Implementado; verificado contra un clamd falso, **sin probar con ClamAV real**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `Nexo.Ipc` + `Nexo.Service` — servicio de Windows y canal por named pipe | ✅ Instalado y probado **como servicio de Windows** (SYSTEM) con `tools/Instalador/instalar-nexo.ps1`. Aloja firewall, escaneo, cuarentena, tiempo real, limpieza, salud del disco, copia versionada, señuelos y alertas (lo que cambia algo lleva vista previa y token) |
+| `Nexo.Ui.Tray` — bandeja del sistema (icono, avisos, revisar detecciones, limpiar) | ✅ Implementada y probada en el equipo real: arranque tras cerrar sesión, sin elevar, y aprobación con UAC |
+| `Nexo.Ui.Desktop` — ventana principal (Avalonia + tema Classic, Windows y Linux) | ✅ Implementada y probada en Windows contra el servicio real, con UAC real. Pestañas: estado, escaneo, cuarentena, firewall, limpieza, tiempo real, disco, seguridad, contraseñas (bóveda, 2FA, autocompletado), enlaces (anti-phishing y QR) y copias |
+| `Nexo.Modules.Threats` — tiempo real (FileSystemWatcher y diario USN)              | ✅ Implementado; **apagado por omisión**; el diario USN probado **como administrador** en el equipo principal (2026-10-22): abre el volumen y entrega un archivo nuevo con su ruta                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `Nexo.Modules.Threats` — heurística YARA, AMSI, anti-ransomware, anti-criptojacking, ETW | ✅ Implementados y probados en el equipo real (YARA 4.6.0, AMSI, acceso controlado a carpetas, señuelos, copia versionada) |
+| `Nexo.Modules.Identity` / vulnerabilidades | ✅ Bóveda (Argon2id + AES-GCM), Pwned Passwords, TOTP, cruce con CVE (NVD), cuentas, Wi-Fi, aplicaciones, cámara/micrófono y VPN (WireGuard) |
+| `NexoFsMini` — driver minifiltro                                                   | ❌ Fuera de alcance                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+Cada módulo trae su batería de pruebas en `tools/` (`Nexo.*.Demo`); las del servicio se corren en dos modos, como administrador y con `runas /trustlevel:0x20000`.
+
+**Todavía sin verificar:**
+
+- El escáner y la cuarentena contra un ClamAV real (no está instalado en el equipo de pruebas).
+- Borrado permanente y triturador sobre un perfil limpio: requiere una VM.
+- Reglas del catálogo de limpieza que piden administrador, contra un perfil real.
+- Uso real prolongado.
+- Fuera de alcance a propósito: rootkits, WinPE y el minifiltro `NexoFsMini`.
+
+---
+
+## Mapa del proyecto
+
+![Grafo del proyecto: cada nodo es una nota (proyecto, función, concepto o interfaz) y cada línea un enlace](docs/mapa/grafo.svg)
+
+Cada punto es una página de [`docs/mapa`](docs/mapa/README.md) (proyectos, funciones, conceptos e interfaces) y cada línea, un enlace entre ellas. Empieza por [Arquitectura general](docs/mapa/01%20Arquitectura/Arquitectura%20general.md) o por el [mapa de funciones](docs/mapa/03%20Funciones/Mapa%20de%20funciones.md).
+
+Así se reparte el trabajo entre procesos:
+
+```mermaid
+graph LR
+  subgraph Usuario
+    V[Ventana principal]
+    T[Bandeja]
+    B[Navegador + extensión]
+    H[Host de autocompletado]
+  end
+  subgraph SYSTEM
+    S[NexoService]
+  end
+  V -- pipe --> S
+  T -- pipe --> S
+  B --> H
+  S --> W[(Vault de Obsidian)]
+  S --> OS[Windows: firewall, USN, ETW, WMI, WireGuard]
+  T -. UAC .-> S
+```
+
+Todo cambio sigue el mismo camino: **vista previa → token → aprobación con UAC → aplicar** ([detalle](docs/mapa/01%20Arquitectura/Vista%20previa%2C%20token%20y%20aprobaci%C3%B3n.md)). Las páginas de `docs/mapa` son una copia para GitHub de la bóveda de Obsidian del proyecto (fotografía del 2026-11-15).
+
+---
+
+## Documentación
+
+El repositorio es a la vez un vault de Obsidian. Ábrelo con Obsidian para navegar los documentos con grafo y backlinks, o léelos como markdown normal.
+
+Los documentos de diseño de cada módulo (las «Salidas» 0 a 6), los prompts con los que se generaron y el historial completo de desarrollo se conservan en el repositorio original, [`raideersit/nexo-security-suite-historial`](https://github.com/raideersit/nexo-security-suite-historial). Los comentarios del código que dicen «ver Salida N» remiten a esos documentos.
+
+
+---
+
+## Compilar y ejecutar
+
+### Instalador (Windows)
+
+`tools\Instalador\construir-instalador.ps1` publica el código autocontenido (no hace falta tener .NET en el equipo destino) y genera `Nexo-Setup-<versión>.exe` con [Inno Setup 6](https://jrsoftware.org/isinfo.php) (gratuito: `winget install JRSoftware.InnoSetup`). El instalador pide administrador, copia Nexo a `Archivos de programa\Nexo`, registra el servicio (inicio manual) y la bandeja, y crea el acceso directo en el menú Inicio. Al desinstalar no borra tus datos ni las copias de seguridad. No está firmado, así que SmartScreen avisará de «editor desconocido».
+
+### Requisitos para compilar
+
+Requisitos: **.NET 10 SDK**. Opcional: Visual Studio 2022 con el workload *.NET desktop development*, útil para depurar la bandeja y la ventana principal en Windows. No se necesita ningún driver: el driver de kernel quedó fuera de alcance.
+
+```
+dotnet build NexoAntivirus.sln
+```
+
+Arneses de aceptación — generan datos sintéticos y verifican el comportamiento:
+
+```
+# Genera un vault de ejemplo; ábrelo con Obsidian para ver el resultado
+dotnet run --project tools/Nexo.Reports.Demo -- ./vault-demo
+
+# Corpus sintético: guardia, limpieza, duplicados, triturador, inicio y
+# S.M.A.R.T. Corre en cualquier sistema (96 comprobaciones)
+dotnet run --project tools/Nexo.Cleanup.Demo
+
+# Solo Windows: tipo de disco, registro de inicio (en una subclave temporal),
+# Papelera, archivos bloqueados y lectura real de discos (29 comprobaciones)
+dotnet run --project tools/Nexo.Cleanup.Windows.Demo
+
+# Firewall por aplicación y modo sigiloso, contra un almacén en memoria
+# (66 comprobaciones; no toca el Firewall de Windows)
+dotnet run --project tools/Nexo.Firewall.Demo
+
+# Solo Windows: el mismo flujo contra el Firewall de Windows REAL. Sin
+# administrador solo lee; como administrador crea reglas temporales sobre un
+# .exe sintético y las retira (28 comprobaciones)
+dotnet run --project tools/Nexo.Firewall.Windows.Demo
+
+# Escáner bajo demanda y cuarentena contra un clamd FALSO que habla el protocolo
+# real por TCP (92 comprobaciones; no requiere ClamAV)
+dotnet run --project tools/Nexo.Scan.Demo
+
+# Protocolo IPC (named pipe) atacado con clientes buenos y malos: 43 comprobaciones.
+# Y el servicio levantado en el mismo proceso, sin instalarlo (con firewall, motor y fuente de cambios falsos): 170 comprobaciones.
+dotnet run --project tools/Nexo.Ipc.Demo
+dotnet run --project tools/Nexo.Service.Demo
+
+# Análisis en tiempo real: fuente de cambios y motor falsos, parser del diario USN con
+# buffers malformados, y un FileSystemWatcher real sobre una carpeta temporal (57 comprobaciones)
+dotnet run --project tools/Nexo.RealTime.Demo
+
+# Bandeja del sistema: el modelo de estados sin pantalla, contra el servicio real y el ejecutable (40 comprobaciones)
+dotnet run --project tools/Nexo.Tray.Demo
+
+# Ventana principal: el resumen de estado, su modelo con fuentes falsas y la ventana cargada sin pantalla.
+# Está pensado para correr en Linux y en Windows, pero hasta ahora solo se ha corrido en Linux
+# (253 comprobaciones, 254 con --captura f.png, que guarda imágenes de la ventana)
+dotnet run --project tools/Nexo.Desktop.Demo
+```
+
+### La ventana principal: `nexo-desktop`
+
+```
+dotnet run --project src/Nexo.Ui.Desktop --framework net10.0-windows   # Windows: habla con el servicio por el pipe
+dotnet run --project src/Nexo.Ui.Desktop --framework net10.0           # Linux: misma ventana, dice que no hay servicio
+```
+
+Usa Avalonia con el tema [Classic.Avalonia](https://github.com/BAndysc/Classic.Avalonia) (aspecto Windows 9x, sin animaciones ni transparencias):
+
+![Pestaña «Estado» de la ventana principal con el tema Classic: estado general, tabla de módulos y barra de estado](docs/imagenes/ventana-estado.png)
+
+*La pestaña «Estado», dibujada por el arnés de pruebas con datos de ejemplo (no es un equipo real). Las otras 11 pestañas siguen el mismo estilo.*
+
+Escanear solo lee. Lo que cambia algo (poner en cuarentena, restaurar, eliminar los vencidos, el firewall, la limpieza) va en dos pasos: el servicio prepara el plan, la ventana lo muestra y solo si se acepta lo aplica con el token. Si hace falta aprobación de administrador, la pide **`nexo-tray.exe`**, que tiene que estar junto a `nexo-desktop.exe` o en la carpeta hermana `tray` (como la deja el instalador); la ventana nunca se eleva a sí misma. En Linux el servicio todavía no existe, y la ventana lo dice en vez de aparentar un estado.
+
+Para compilar los proyectos de Windows desde Linux hace falta `-p:EnableWindowsTargeting=true`.
+
+Todos devuelven código de salida 0 solo si todas las comprobaciones pasan. El arnés de Windows deja unos pocos archivos sintéticos `nexo-demo-*` en la Papelera; son inofensivos y puedes vaciarla.
+
+### El limpiador contra el equipo real: `nexo-cleanup`
+
+```
+dotnet run --project tools/Nexo.Cleanup.Run                    # simulado: no toca nada
+dotnet run --project tools/Nexo.Cleanup.Run -- --modo papelera # reversible; pide escribir BORRAR
+dotnet run --project tools/Nexo.Cleanup.Run -- --ayuda
+```
+
+El modo `real` (borrado permanente) **se niega a ejecutarse fuera de una máquina virtual**: lo hace cumplir el código, no una advertencia. Dentro de una VM además exige `NEXO_PERMITIR_BORRADO_REAL=1`.
+
+### El firewall contra el equipo real: `nexo-firewall`
+
+```
+dotnet run --project tools/Nexo.Firewall.Run -- estado                    # perfiles, sigiloso, reglas de Nexo
+dotnet run --project tools/Nexo.Firewall.Run -- bloquear C:\ruta\app.exe   # muestra el plan; pide escribir APLICAR
+dotnet run --project tools/Nexo.Firewall.Run -- sigiloso on               # bloquea el ping entrante
+dotnet run --project tools/Nexo.Firewall.Run -- quitar "Nexo: ..."        # solo reglas que creó Nexo
+```
+
+Ver el plan no requiere administrador; aplicarlo sí. Nexo **solo toca reglas de su propio grupo** («Nexo Security Suite»), **nunca bloquea** procesos del sistema (`svchost.exe`, `lsass.exe`…), Windows Defender ni a sí mismo, y no activa un firewall que el usuario haya apagado: lo avisa. El modo sigiloso no necesita driver: Windows ya descarta en silencio el tráfico entrante no solicitado, y Nexo solo añade el bloqueo del ping (ICMPv4/ICMPv6).
+
+### El escáner contra el equipo real: `nexo-scan`
+
+Requiere **ClamAV** con `clamd` escuchando en `127.0.0.1:3310` (y `freshclam` para las firmas). **Pruébalo primero en una VM**, no en el equipo principal.
+
+```
+dotnet run --project tools/Nexo.Scan.Run -- estado                        # ¿hay un clamd?
+dotnet run --project tools/Nexo.Scan.Run -- escanear C:\Users\yo\Descargas   # no modifica nada
+dotnet run --project tools/Nexo.Scan.Run -- escanear C:\ruta --cuarentena   # plan + escribir CUARENTENA
+dotnet run --project tools/Nexo.Scan.Run -- cuarentena restaurar <id>
+```
+
+Escanear **no modifica nada**; la cuarentena es una acción aparte con vista previa y token. El contenido de los archivos **solo se envía a un clamd local** (el cliente rechaza cualquier otra dirección). Un archivo que no se pudo analizar (en uso, sin permisos, demasiado grande, o que el motor no supo evaluar) **nunca** cuenta como limpio: el resultado y la nota del vault lo dicen. Los códigos de salida distinguen «limpio» (0), «con detecciones» (10) y «sin detecciones pero con archivos sin analizar» (11).
+
+### ⚠ Antes de ejecutar el módulo de limpieza en un equipo real
+
+1. Empieza siempre con el modo `simulado`: recorre el flujo completo y registra qué *habría* borrado, sin tocar un solo archivo.
+2. Solo cuando la lista sea la esperada varias veces seguidas, usa `papelera` (reversible).
+3. El borrado permanente, y cualquier prueba destructiva, va en una **máquina virtual con snapshot**.
+
+---
+
+## Estructura
+
+```
+src/
+  Nexo.Reports/                 Librería de notas markdown. Cero dependencias NuGet.
+  Nexo.Native/                  Todo el P/Invoke del proyecto vive aquí.
+  Nexo.Modules.Cleanup/         Lógica portable: guardia, catálogo, duplicados,
+                                triturador, inicio, S.M.A.R.T.
+  Nexo.Modules.Cleanup.Windows/ Papelera, registro de inicio, WMI, detección de VM.
+  Nexo.Modules.Threats/         Lógica portable: firewall (guardia de reglas, vista previa
+                                con token, modo sigiloso), cliente de clamd, escáner,
+                                cuarentena y tiempo real (FileSystemWatcher, diario USN).
+  Nexo.Modules.Threats.Windows/ Firewall de Windows por COM (INetFwPolicy2).
+  Nexo.Ipc/                     Protocolo por named pipe entre el servicio y los clientes.
+  Nexo.Service/                 Servicio de Windows: aloja firewall, escaneo, cuarentena,
+                                tiempo real, limpieza y salud del disco.
+  Nexo.Ui.Tray/                 Bandeja del sistema (`nexo-tray.exe`): avisos y aprobación UAC.
+  Nexo.Ui.Desktop/              Ventana principal (`nexo-desktop`), Avalonia + tema Classic.
+tools/
+  Nexo.Reports.Demo/            Arnés de aceptación de reportes.
+  Nexo.Cleanup.Demo/            Arnés portable de limpieza.
+  Nexo.Cleanup.Windows.Demo/    Arnés de lo que solo tiene sentido en Windows.
+  Nexo.Cleanup.Run/             `nexo-cleanup`: el limpiador contra el equipo real.
+  Nexo.Firewall.Demo/           Arnés portable del firewall.
+  Nexo.Firewall.Windows.Demo/   Arnés contra el Firewall de Windows real.
+  Nexo.Firewall.Run/            `nexo-firewall`: el firewall contra el equipo real.
+  Nexo.Scan.Demo/               Arnés del escáner y la cuarentena (clamd falso).
+  Nexo.Scan.Run/                `nexo-scan`: el escáner contra un clamd real.
+  Nexo.Ipc.Demo/                Arnés del protocolo IPC.
+  Nexo.Service.Demo/            Arnés del servicio levantado en el mismo proceso.
+  Nexo.RealTime.Demo/           Arnés del análisis en tiempo real.
+  Nexo.Tray.Demo/               Arnés de la bandeja.
+  Nexo.Desktop.Demo/            Arnés de la ventana principal.
+```
+
+---
+
+
+
+El vault de reportes que genera contiene información sensible en texto plano: nombres de archivos personales, dominios visitados, aplicaciones instaladas. Se genera fuera del repositorio y está en `.gitignore`. El propio vault incluye una nota `99 Sistema/ADVERTENCIA DE SEGURIDAD.md` con las medidas concretas (BitLocker, ACL con `icacls`, no sincronizar con OneDrive).
+
+La librería **rechaza con una excepción** cualquier intento de escribir un campo cuyo nombre sugiera un secreto: contraseñas, tokens, cookies de sesión, hashes.
+
+**Uso personal, sin tratamiento de datos de terceros.** Instalarlo en el equipo de otra persona saca el proyecto del ámbito personal o doméstico; ver el riesgo L8 del análisis de viabilidad antes de hacerlo.
+
+---
+
+## Licencia
+
+MIT. Ver [LICENSE](LICENSE).
+
+El software se entrega **sin garantía de ningún tipo**. Esto importa de verdad aquí: el módulo de limpieza borra archivos.
