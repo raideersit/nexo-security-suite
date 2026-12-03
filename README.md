@@ -56,6 +56,20 @@ Cada módulo trae su batería de pruebas en `tools/` (`Nexo.*.Demo`); las del se
 
 ---
 
+## Android (en desarrollo)
+
+La versión para Android comparte el lenguaje (C#), la interfaz (Avalonia con el tema Classic, adaptado al tacto) y la lógica portable con la de Windows. Es una app aparte, **en desarrollo**, y su código **no está en este repositorio**: vive en la rama `android-ui-v2` de [`nexo-security-suite-historial`](https://github.com/raideersit/nexo-security-suite-historial/tree/android-ui-v2) (según el historial, el firewall por app con `VpnService` se probó en un Samsung Galaxy S20 FE). Hace chequeo del equipo, revisión de apps instaladas, avisos al instalar, firewall por app, revisión de enlaces, SMS y QR, e historial para Obsidian.
+
+<p align="center">
+  <img src="docs/imagenes/movil-inicio.png" alt="Pantalla de inicio de la app de Android: tarjeta de estado y mosaicos" width="240">
+  <img src="docs/imagenes/movil-estado.png" alt="Pantalla «Estado del equipo» con dos avisos" width="240">
+  <img src="docs/imagenes/movil-apps.png" alt="Pantalla «Apps instaladas» con dos apps a revisar" width="240">
+</p>
+
+*Inicio, «Estado del equipo» y «Apps instaladas». **No son capturas de un teléfono**: las dibujó un arnés de pruebas sin pantalla con las piezas reales de la interfaz (`Retro.cs`) y el chequeo real del equipo, pero con **datos de ejemplo** (las apps «Linterna Super Brillo» y «Gestor de Archivos Plus» son inventadas). Las otras pantallas siguen el mismo estilo.*
+
+---
+
 ## Mapa del proyecto
 
 ![Grafo del proyecto: cada nodo es una nota (proyecto, función, concepto o interfaz) y cada línea un enlace](docs/mapa/grafo.svg)
