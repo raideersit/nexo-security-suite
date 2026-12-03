@@ -19,7 +19,7 @@
     <!-- Leer el estado de los servicios de tunel de WireGuard (solo lectura). Paquete oficial de Microsoft, MIT. -->
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
     <!-- Leer la configuracion de Defender (MSFT_MpPreference) para la proteccion contra ransomware. Paquete oficial de Microsoft, MIT. -->
-    <PackageReference Include="System.Management" Version="10.0.0" />
+    <PackageReference Include="System.Management" Version="11.0.0" />
   </ItemGroup>
 
 </Project>
