@@ -15,7 +15,7 @@
          vivir aqui y no en Nexo.Native. -->
     <PackageReference Include="System.Management" Version="10.0.0" />
     <!-- EventLogReader (impacto de arranque, Diagnostics-Performance) no viene en el framework base. -->
-    <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.0" />
+    <PackageReference Include="System.Diagnostics.EventLog" Version="11.0.0" />
   </ItemGroup>
 
   <ItemGroup>

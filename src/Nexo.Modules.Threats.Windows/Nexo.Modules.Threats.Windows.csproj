@@ -15,7 +15,7 @@
     <ProjectReference Include="..\Nexo.Modules.Threats\Nexo.Modules.Threats.csproj" />
     <ProjectReference Include="..\Nexo.Native\Nexo.Native.csproj" />
     <!-- EventLogReader (lectura del registro de Seguridad) no viene en el framework base. Paquete oficial de Microsoft. -->
-    <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.0" />
+    <PackageReference Include="System.Diagnostics.EventLog" Version="11.0.0" />
     <!-- Leer el estado de los servicios de tunel de WireGuard (solo lectura). Paquete oficial de Microsoft, MIT. -->
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
     <!-- Leer la configuracion de Defender (MSFT_MpPreference) para la proteccion contra ransomware. Paquete oficial de Microsoft, MIT. -->
