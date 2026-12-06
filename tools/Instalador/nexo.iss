@@ -61,10 +61,7 @@ Source: "{#Origen}\instalador\*"; DestDir: "{app}\instalador"; Flags: recursesub
 Name: "{commonprograms}\Nexo"; Filename: "{app}\desktop\nexo-desktop.exe"; WorkingDir: "{app}\desktop"; Comment: "Nexo Security Suite"
 
 [Run]
-; Permisos: por SID (los nombres cambian segun el idioma de Windows).
-Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX"; Flags: runhidden; StatusMsg: "Protegiendo la carpeta de instalacion..."
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\instalador\nexo-service.ps1"" -Accion instalar -Ruta ""{app}\service\nexo-service.exe"" -Bandeja ""{app}\tray\nexo-tray.exe""{code:ParametroAutomatico}"; Flags: runhidden waituntilterminated; StatusMsg: "Registrando el servicio de Nexo..."
-Filename: "{sys}\sc.exe"; Parameters: "start NexoService"; Flags: runhidden; Tasks: iniciar
+; Los permisos y el registro del servicio van en [Code] (CurStepChanged), para poder avisar si fallan.
 Filename: "{app}\desktop\nexo-desktop.exe"; Description: "Abrir Nexo"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
@@ -75,6 +72,40 @@ Filename: "{app}\autocompletado\nexo-autocompletar.exe"; Parameters: "--desinsta
 function ParametroAutomatico(Param: String): String;
 begin
   if WizardIsTaskSelected('automatico') then Result := ' -Automatico' else Result := '';
+end;
+
+function Q(S: String): String;
+begin
+  Result := '''' + S + '''';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Codigo: Integer;
+  Registro, Cmd: String;
+begin
+  if CurStep <> ssPostInstall then Exit;
+
+  // Permisos: por SID (los nombres cambian segun el idioma de Windows).
+  WizardForm.StatusLabel.Caption := 'Protegiendo la carpeta de instalacion...';
+  if (not Exec(ExpandConstant('{sys}\icacls.exe'),
+        ExpandConstant('"{app}" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX'),
+        '', SW_HIDE, ewWaitUntilTerminated, Codigo)) or (Codigo <> 0) then
+    SuppressibleMsgBox('No se pudieron restringir los permisos de la carpeta de instalacion (codigo ' + IntToStr(Codigo) +
+      '). Nexo no se considera seguro hasta corregirlo.', mbError, MB_OK, IDOK);
+
+  // Servicio y bandeja. La salida se guarda en un registro para ver la causa si falla.
+  WizardForm.StatusLabel.Caption := 'Registrando el servicio de Nexo...';
+  Registro := ExpandConstant('{app}\instalador\registro-instalacion.log');
+  Cmd := '-NoProfile -ExecutionPolicy Bypass -Command "try { & ' + Q(ExpandConstant('{app}\instalador\nexo-service.ps1')) +
+    ' -Accion instalar -Ruta ' + Q(ExpandConstant('{app}\service\nexo-service.exe')) +
+    ' -Bandeja ' + Q(ExpandConstant('{app}\tray\nexo-tray.exe')) + ParametroAutomatico('') +
+    ' *> ' + Q(Registro) + ' } catch { $_ | Out-File ' + Q(Registro) + ' -Append; exit 1 }"';
+  if (not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Cmd, '', SW_HIDE, ewWaitUntilTerminated, Codigo)) or (Codigo <> 0) then
+    SuppressibleMsgBox('Nexo se copio, pero NO se pudo registrar el servicio (codigo ' + IntToStr(Codigo) + ').' + #13#10 +
+      'Detalle en: ' + Registro + #13#10 + 'Vuelve a ejecutar el instalador.', mbError, MB_OK, IDOK)
+  else if WizardIsTaskSelected('iniciar') then
+    Exec(ExpandConstant('{sys}\sc.exe'), 'start NexoService', '', SW_HIDE, ewWaitUntilTerminated, Codigo);
 end;
 
 procedure ParaTodo;
