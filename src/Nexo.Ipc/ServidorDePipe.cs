@@ -115,7 +115,15 @@ namespace Nexo.Ipc
             {
                 while (!ct.IsCancellationRequested)
                 {
-                    await actual.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                    try { await actual.WaitForConnectionAsync(ct).ConfigureAwait(false); }
+                    catch (IOException)
+                    {
+                        // Un cliente que conecta y se va antes de ser atendido rompe SU instancia, no el servidor. Antes esto
+                        // mataba al aceptador y el pipe desaparecia con el servicio aun «en marcha». Se cambia la instancia y se sigue.
+                        actual.Dispose();
+                        actual = Crear();
+                        continue;
+                    }
                     NamedPipeServerStream conectado = actual;
 
                     // Si ya hay el maximo atendiendo, no se abre otra instancia: se espera un hueco.
