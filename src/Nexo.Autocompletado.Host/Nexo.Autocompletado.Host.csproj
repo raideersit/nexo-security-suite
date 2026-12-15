@@ -15,6 +15,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Nexo.Modules.Identity\Nexo.Modules.Identity.csproj" />
+    <!-- VerificacionDeServidor: comprobar qué programa atiende el pipe antes de mandarle la clave del navegador. -->
+    <ProjectReference Include="..\Nexo.Ipc\Nexo.Ipc.csproj" />
   </ItemGroup>
 
 </Project>

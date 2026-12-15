@@ -90,6 +90,26 @@ namespace Nexo.Identity.Demo
                 bool dos = false;
                 try { srv.Iniciar(); } catch (InvalidOperationException) { dos = true; }
                 Check(dos, "iniciar dos veces: error");
+
+                // Quién atiende el pipe: con Nexo cerrado, un programa del mismo usuario puede crearlo y recibir la clave del navegador.
+                // El relevo pregunta ANTES de mandar nada; si el servidor no es Nexo, contesta él mismo y el servidor no recibe el mensaje.
+                int antes = srv.Atendidas;
+                byte[] conClave = JsonSerializer.SerializeToUtf8Bytes(new { tipo = "emparejar", navegador = "brave", clave = k });
+                bool preguntado = false;
+                byte[] rechazo = await new RelevoNativo(nombre, verificarServidor: p => { preguntado = p.IsConnected; return "corre desde C:\\Users\\x\\Downloads"; })
+                    .ReenviarAsync(conClave);
+                JsonElement rr = JsonDocument.Parse(rechazo).RootElement;
+                Check(preguntado && rr.GetProperty("estado").GetString() == "error" && rr.GetProperty("motivo").GetString()!.Contains("otro programa")
+                      && rr.GetProperty("motivo").GetString()!.Contains("Downloads"),
+                      "si quien atiende el pipe no es Nexo: error con el motivo, y se pregunta con el pipe ya conectado", rechazo.Length.ToString());
+                Check(srv.Atendidas == antes, "y el servidor no recibió nada (ni la clave)", srv.Atendidas + " vs " + antes);
+                byte[] falla = await new RelevoNativo(nombre, verificarServidor: _ => throw new IOException("sin acceso")).ReenviarAsync(conClave);
+                Check(JsonDocument.Parse(falla).RootElement.GetProperty("estado").GetString() == "error" && srv.Atendidas == antes,
+                      "si la comprobación falla, tampoco se manda nada");
+                byte[] bien = await new RelevoNativo(nombre, verificarServidor: _ => null)
+                    .ReenviarAsync(JsonSerializer.SerializeToUtf8Bytes(new { tipo = "estado", navegador = "brave", clave = k }));
+                Check(JsonDocument.Parse(bien).RootElement.GetProperty("estado").GetString() == "ok" && srv.Atendidas == antes + 1,
+                      "si es Nexo, el mensaje pasa como siempre");
             }
 
             // Después de cerrar el servidor (la ventana se cerró): «sin_nexo».

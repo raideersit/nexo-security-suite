@@ -29,7 +29,10 @@ namespace Nexo.Autocompletado.Host
                 }
                 using Stream entrada = Console.OpenStandardInput();
                 using Stream salida = Console.OpenStandardOutput();
-                return await new RelevoNativo(CanalDeAutocompletado.NombreDePipeActual()).EjecutarAsync(entrada, salida).ConfigureAwait(false);
+                IReadOnlyList<string> deConfianza = CarpetasDeConfianza();
+                return await new RelevoNativo(CanalDeAutocompletado.NombreDePipeActual(),
+                        verificarServidor: pipe => Nexo.Ipc.VerificacionDeServidor.Comprobar(pipe, deConfianza))
+                    .EjecutarAsync(entrada, salida).ConfigureAwait(false);
             }
 
             string? raiz = Opcion(args, "--raiz-de-pruebas");
@@ -73,6 +76,19 @@ namespace Nexo.Autocompletado.Host
                 todo &= e.Situacion == SituacionDelHost.Listo;
             }
             return todo;
+        }
+
+        /// <summary>
+        /// Desde dónde puede correr la ventana que atiende el pipe: Archivos de programa (donde la deja el instalador, protegida) y la carpeta
+        /// que contiene la de este host (<c>Nexo\autocompletado\</c> → <c>Nexo\</c>), para una copia sin instalar. Confiar en esa carpeta no
+        /// debilita nada: si un programa tuyo puede escribir ahí, también puede sustituir este mismo host.
+        /// </summary>
+        internal static IReadOnlyList<string> CarpetasDeConfianza()
+        {
+            var l = new List<string>(Nexo.Ipc.VerificacionDeServidor.CarpetasDeConfianzaPorOmision());
+            string? propia = Environment.ProcessPath is { } p ? Path.GetDirectoryName(Path.GetDirectoryName(p)) : null;
+            if (!string.IsNullOrEmpty(propia) && Path.GetPathRoot(propia) != propia) l.Add(propia);
+            return l;
         }
 
         internal static string RutaDelManifiesto()
