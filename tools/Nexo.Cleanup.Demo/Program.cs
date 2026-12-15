@@ -61,6 +61,7 @@ namespace Nexo.Cleanup.Demo
 
             await ProbarGuardia(corpus).ConfigureAwait(false);
             await ProbarLimpieza(corpus, reportes).ConfigureAwait(false);
+            await ProbarCarpetaCambiadaPorEnlace(corpus, reportes).ConfigureAwait(false);
             await ProbarCarpetaInaccesible(corpus, reportes).ConfigureAwait(false);
             await ProbarArchivoProtegido(corpus, reportes).ConfigureAwait(false);
             await ProbarDuplicados(corpus, reportes).ConfigureAwait(false);
@@ -365,6 +366,59 @@ namespace Nexo.Cleanup.Demo
         // ============================================================
         // Hallazgo real (VM, 2026-10-21): un solo directorio inaccesible en
         // %TEMP% detenia el recorrido completo y la regla acababa con 0 archivos.
+        /// <summary>
+        /// Carrera entre la vista previa y la confirmacion: una subcarpeta aprobada se cambia por una union (o un enlace) a otra
+        /// carpeta que tiene un archivo con el mismo nombre, tamano y fecha. Antes del arreglo, la segunda pasada del guardia
+        /// tomaba como raiz la carpeta del propio archivo, no revisaba ninguna carpeta intermedia y borraba el archivo de FUERA.
+        /// </summary>
+        private static async Task ProbarCarpetaCambiadaPorEnlace(string corpus, IReportWriter reportes)
+        {
+            Console.WriteLine("2a. Limpieza: una carpeta cambiada por un enlace despues de la vista previa no se sigue");
+
+            string temp = Path.Combine(corpus, "temp");
+            string sub = Path.Combine(temp, "toctou");
+            string fuera = Path.Combine(corpus, "fuera-toctou");
+            string plantado = Path.Combine(sub, "victima.dll");
+            string ajeno = Path.Combine(fuera, "victima.dll");
+
+            Escribir(fuera, "victima.dll", Patron('V', 3000));
+            Escribir(sub, "victima.dll", Patron('P', 3000));
+            // Quien prepara la trampa copia el tamano y la fecha del archivo que quiere hacer borrar.
+            File.SetLastWriteTimeUtc(plantado, File.GetLastWriteTimeUtc(ajeno));
+
+            var limpiador = new LimpiadorDeBasura(
+                CatalogoDeRutas.Predeterminado(), ResolutorDeBases.DeCorpus(corpus),
+                new BorradorReal(), reportes, esAdministrador: false);
+            VistaPreviaLimpieza vista = await limpiador.PrepararVistaPreviaAsync(new[] { "corpus-prueba" }).ConfigureAwait(false);
+            bool enVista = vista.Elementos.Any(e => e.Ruta.EndsWith(Path.Combine("toctou", "victima.dll"), StringComparison.Ordinal));
+            Check(enVista, "la vista previa incluye el archivo de la subcarpeta (todavia es una carpeta normal)");
+
+            Directory.Delete(sub, recursive: true);
+            bool hayEnlace = OperatingSystem.IsWindows() ? CrearUnion(sub, fuera) : TryCrearEnlaceDeCarpeta(sub, fuera);
+            if (!hayEnlace || !enVista)
+            {
+                Console.WriteLine("  [AVISO] No se pudo preparar el enlace; prueba no ejecutada.");
+                Console.WriteLine();
+                return;
+            }
+
+            ResultadoBorrado r = await limpiador.EjecutarAsync(vista, vista.Token).ConfigureAwait(false);
+            Check(File.Exists(ajeno), "el archivo de fuera de la raiz sigue en su sitio",
+                  "se borro " + ajeno + " a traves del enlace");
+            Check(r.Omitidos.Any(o => o.Contains("toctou", StringComparison.Ordinal) && o.Contains(nameof(MotivoRechazo.EsEnlaceSimbolico), StringComparison.Ordinal)),
+                  "se omite y se dice que el camino atraviesa un enlace");
+
+            Directory.Delete(sub, recursive: false);   // solo el enlace, no su destino
+            Directory.Delete(fuera, recursive: true);
+            Console.WriteLine();
+        }
+
+        private static bool TryCrearEnlaceDeCarpeta(string enlace, string destino)
+        {
+            try { Directory.CreateSymbolicLink(enlace, destino); return true; }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return false; }
+        }
+
         private static async Task ProbarCarpetaInaccesible(string corpus, IReportWriter reportes)
         {
             Console.WriteLine("2b. Limpieza: una carpeta sin permisos se omite y el resto sigue");
