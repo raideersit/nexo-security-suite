@@ -16,7 +16,14 @@ namespace Nexo.Ui.Desktop.Nucleo
     public sealed record EstadoDeCopiaVista(bool Activo, string? Destino, bool DestinoDisponible, int VersionesAConservar, int VersionesEnDestino, int ListasIlegibles,
                                             double? AutomaticaCadaHoras, bool EnCurso, DateTimeOffset? UltimaCorrecta, UltimaCopiaVista? Ultimo,
                                             IReadOnlyList<string> Carpetas, IReadOnlyList<string> SinCopia, string? Aviso, string Nota, int? SospechosasGuardadas = null,
-                                            string? AvisoDeProteccion = null);
+                                            string? AvisoDeProteccion = null, string? DestinoPropio = null)
+    {
+        /// <summary>
+        /// Donde están las copias de quien mira la ventana (el servicio guarda un almacén por usuario y solo deja leer el suyo). Un servicio
+        /// anterior no lo manda: entonces se usa el destino, como antes.
+        /// </summary>
+        public string? Almacen => DestinoPropio ?? Destino;
+    }
 
     /// <summary>copia.hacer. <c>Exito == false</c> con <c>Error</c>: la copia no se hizo (disco ausente, fallo...).</summary>
     /// <param name="SigueEnMarcha">
@@ -81,7 +88,8 @@ namespace Nexo.Ui.Desktop.Nucleo
                     e.GetProperty("sin_copia").EnumerateArray().Select(x => (x.GetProperty("carpeta").GetString() ?? "") + ": " + (x.GetProperty("motivo").GetString() ?? "")).ToList(),
                     Texto(e, "aviso"), nota,
                     e.TryGetProperty("sospechosas_guardadas", out JsonElement sg) && sg.ValueKind == JsonValueKind.Number ? sg.GetInt32() : null,
-                    Texto(e, "aviso_proteccion")));
+                    Texto(e, "aviso_proteccion"),
+                    Texto(e, "destino_propio")));
             }
             catch (Exception ex) when (ex is KeyNotFoundException || ex is InvalidOperationException || ex is FormatException)
             {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Principal;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,6 +26,11 @@ namespace Nexo.Service
     /// pasar al servicio: la ventana, con los permisos de la persona, ya no puede reescribir la lista de una copia. Si el disco no admite
     /// permisos o no se pudo proteger, la copia se hace igual y el estado lleva <c>aviso_proteccion</c>.
     ///
+    /// Un almacén por usuario: las carpetas se agrupan por su dueño y cada grupo va a <see cref="CopiaVersionada.DestinoDeUsuario"/>, que solo
+    /// puede leer ese usuario (las carpetas cuyo dueño no es una cuenta de usuario van al almacén de administradores). Estado, «descartar» y
+    /// la última copia se responden con el almacén DEL LLAMADOR: nadie ve las copias, las rutas ni los omitidos de otro usuario. El almacén
+    /// compartido de antes (<c>&lt;destino&gt;\NexoCopias</c>, legible por todos los Usuarios) se vuelve a proteger como solo de administradores.
+    ///
     /// Copiar no cambia nada del usuario, así que no pide aprobación; sí tiene tope de frecuencia (un minuto entre copias) y una
     /// sola a la vez, para que un proceso no pueda saturar el disco. Si el destino (un disco externo) no está conectado, no es un
     /// error: se dice «destino no disponible» y se espera.
@@ -44,7 +50,8 @@ namespace Nexo.Service
         private readonly Func<string, bool> _destinoDisponible;
         private readonly Func<DateTimeOffset> _reloj;
         private readonly Func<TimeSpan, CancellationToken, Task> _esperar;
-        private readonly Func<string, string?>? _proteger;
+        private readonly Func<string, string?, string?>? _proteger;   // (carpeta, SID del único lector o null) -> null si quedó protegida, o el motivo
+        private readonly Func<string, string?> _duenoDe;              // carpeta de origen -> SID de su dueño, o null si no es una cuenta de usuario
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly SemaphoreSlim _paso = new SemaphoreSlim(1, 1);
         private readonly object _candado = new object();
@@ -52,18 +59,18 @@ namespace Nexo.Service
         private Task? _trabajoManual;             // la última copia manual en marcha o terminada (DisposeAsync la espera un poco)
         private DateTimeOffset? _ultimoInicio;
         private DateTimeOffset? _ultimoIntento;
-        private ResultadoDeCopia? _ultimo;
+        private readonly Dictionary<string, ResultadoDeCopia> _ultimoPorAlmacen = new(StringComparer.OrdinalIgnoreCase);   // clave del almacén -> su última copia
         private DateTimeOffset? _ultimaCorrecta;
         private string? _motivoDeEspera;
         private string? _avisoDeProteccion;       // por qué la última copia dejó las copias SIN proteger (null = protegidas, o aún no se sabe)
-        // Cuántas copias sospechosas hay guardadas en el destino. Se lee del disco una vez y tras cada copia (no en cada consulta: la bandeja pregunta cada 5 s).
-        private int? _sospechosas;
-        private string? _firmaDeListas;   // con qué estado de las listas se contó; si cambia (p. ej. la persona descarta una sospecha), se vuelve a contar
+        // Cuántas copias sospechosas hay en cada almacén. Se lee del disco una vez y cuando cambian sus listas (no en cada consulta: la bandeja
+        // pregunta cada 5 s). La firma dice con qué estado de las listas se contó; si cambia (p. ej. se descarta una sospecha), se vuelve a contar.
+        private readonly Dictionary<string, (string Firma, int? Sospechosas)> _sospechosasPorAlmacen = new(StringComparer.OrdinalIgnoreCase);
 
         public ModuloCopia(Func<(IReadOnlyList<string>, IReadOnlyList<CarpetaSinSenuelo>)> carpetas, string destino, int versiones, TimeSpan? cada, IReportWriter reportes,
                            Func<ConfiguracionDeCopia, DateTimeOffset, CancellationToken, ResultadoDeCopia>? copiar = null,
                            Func<string, bool>? destinoDisponible = null, Func<DateTimeOffset>? reloj = null, Func<TimeSpan, CancellationToken, Task>? esperar = null,
-                           Func<string, string?>? proteger = null, bool protegerPorOmision = true)
+                           Func<string, string?, string?>? proteger = null, bool protegerPorOmision = true, Func<string, string?>? duenoDe = null)
         {
             _carpetas = carpetas;
             _destino = destino;
@@ -75,8 +82,47 @@ namespace Nexo.Service
             _reloj = reloj ?? (() => DateTimeOffset.Now);
             _esperar = esperar ?? ((t, ct) => Task.Delay(t, ct));
             // En Windows, por omisión se protege la carpeta con permisos NTFS; las pruebas portables pasan su propio gancho (o protegerPorOmision: false).
-            _proteger = proteger ?? (protegerPorOmision && OperatingSystem.IsWindows() ? Nexo.Modules.Threats.Windows.ProteccionDeCopiaWindows.Proteger : null);
+            _proteger = proteger ?? (protegerPorOmision && OperatingSystem.IsWindows() ? ProtegerEnWindows : null);
+            _duenoDe = duenoDe ?? DuenoPorOmision;
         }
+
+        private static string? ProtegerEnWindows(string carpeta, string? lector)
+            => Nexo.Modules.Threats.Windows.ProteccionDeCopiaWindows.Proteger(carpeta, lector is null ? null : new SecurityIdentifier(lector));
+
+        /// <summary>
+        /// El SID del dueño de la carpeta si es una cuenta de usuario (Documentos de cada perfil es de su usuario). Si el dueño es un grupo o una
+        /// cuenta del sistema (Administradores, SYSTEM, TrustedInstaller), o no se puede leer, null: esa carpeta va al almacén de administradores.
+        /// Un usuario normal no puede poner como dueño a OTRO usuario (hace falta un privilegio que no tiene), así que no puede colar su carpeta en
+        /// el almacén de otro.
+        /// </summary>
+        public static string? DuenoPorOmision(string carpeta)
+        {
+            if (!OperatingSystem.IsWindows()) return null;
+            try
+            {
+                var dueno = new DirectoryInfo(carpeta).GetAccessControl(System.Security.AccessControl.AccessControlSections.Owner)
+                                .GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                return dueno is not null && dueno.IsAccountSid() ? dueno.Value : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>
+        /// La clave del almacén de quien llama por el pipe (su SID). Sin contexto (copia automática, o una llamada dentro del mismo proceso, como en
+        /// las pruebas) se usa la identidad del propio proceso. Si nada sirve, la de administradores.
+        /// </summary>
+        private static string ClaveDelLlamador()
+        {
+            string? sid = ContextoDeLlamada.Actual?.Usuario?.Value;
+            if (sid is null && OperatingSystem.IsWindows())
+            {
+                using WindowsIdentity yo = WindowsIdentity.GetCurrent();
+                sid = yo.User?.Value;
+            }
+            return sid ?? CopiaVersionada.ClaveDeAdministradores;
+        }
+
+        private string? AlmacenDe(string clave) => CopiaVersionada.DestinoDeUsuario(_destino, clave);
 
         public IReadOnlyList<string> Metodos { get; } = new[] { "copia.estado", "copia.hacer", "copia.descartar" };
 
@@ -162,12 +208,11 @@ namespace Nexo.Service
             try
             {
                 if (!_destinoDisponible(_destino)) return new { exito = false, error = "El destino no está disponible. ¿Está conectado el disco externo?" };
-                (bool ok, string? error) = await Task.Run(() => CopiaVersionada.DescartarSospecha(_destino, id), ct).ConfigureAwait(false);
-                if (ok)
-                {
-                    int? sosp = ContarSospechosas();
-                    lock (_candado) { if (sosp is not null) _sospechosas = sosp; _firmaDeListas = CopiaVersionada.FirmaDeLasListas(_destino); }
-                }
+                // Solo en el almacén de quien llama: no se puede dar por buena (y dejar podar) una copia de otro usuario.
+                string? almacen = AlmacenDe(ClaveDelLlamador());
+                if (almacen is null) return new { exito = false, error = "No hay copias tuyas en este destino." };
+                (bool ok, string? error) = await Task.Run(() => CopiaVersionada.DescartarSospecha(almacen, id), ct).ConfigureAwait(false);
+                if (ok) RecontarSospechosas(almacen);
                 return new { exito = ok, error };
             }
             finally { _paso.Release(); }
@@ -208,34 +253,89 @@ namespace Nexo.Service
                     _ultimoIntento = ahora;
                 }
 
+                string llamador = ClaveDelLlamador();
                 (IReadOnlyList<string> carpetas, _) = _carpetas();
-                var cfg = new ConfiguracionDeCopia(carpetas.Where(Directory.Exists).ToList(), _destino, _versiones, ProtegerCarpeta: _proteger);
-                // La copia lee y hashea todo: fuera del hilo del pipe.
-                ResultadoDeCopia r = await CopiarVigilandoElDestinoAsync(cfg, ahora, ct).ConfigureAwait(false);
-                int? sosp = r.Correcto ? ContarSospechosas() : null;
+                // Un grupo por dueño, cada uno a su almacén. Sin carpetas, un solo intento al almacén del llamador (dice «no hay nada que copiar»).
+                var grupos = carpetas.Where(Directory.Exists)
+                    .GroupBy(c => _duenoDe(c) is { } sid && AlmacenDe(sid) is not null ? sid : CopiaVersionada.ClaveDeAdministradores, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => (Clave: g.Key, Carpetas: (IReadOnlyList<string>)g.ToList())).ToList();
+                if (grupos.Count == 0) grupos.Add((llamador, Array.Empty<string>()));
+
+                var resultados = new Dictionary<string, ResultadoDeCopia>(StringComparer.OrdinalIgnoreCase);
+                (bool seguir, string? avisoDeRaices) = PrepararRaices();
+                if (!seguir)
+                {
+                    resultados[llamador] = new ResultadoDeCopia(false, avisoDeRaices, null, 0, 0, 0, false, null);
+                }
+                else
+                {
+                    foreach ((string clave, IReadOnlyList<string> deEseDueno) in grupos)
+                    {
+                        string almacen = AlmacenDe(clave) ?? AlmacenDe(CopiaVersionada.ClaveDeAdministradores)!;
+                        string? lector = clave == CopiaVersionada.ClaveDeAdministradores ? null : clave;
+                        var cfg = new ConfiguracionDeCopia(deEseDueno, almacen, _versiones,
+                            ProtegerCarpeta: _proteger is null ? null : c => _proteger(c, lector));
+                        // La copia lee y hashea todo: fuera del hilo del pipe.
+                        ResultadoDeCopia r = await CopiarVigilandoElDestinoAsync(cfg, ahora, ct).ConfigureAwait(false);
+                        if (r.AvisoDeProteccion is null && avisoDeRaices is not null) r = r with { AvisoDeProteccion = avisoDeRaices };
+                        resultados[clave] = r;
+                        if (r.Correcto) RecontarSospechosas(almacen);
+                        await EscribirEventoAsync(r, ct).ConfigureAwait(false);
+                    }
+                }
+
+                bool todoBien = resultados.Values.All(x => x.Correcto);
                 lock (_candado)
                 {
-                    if (sosp is not null) { _sospechosas = sosp; _firmaDeListas = CopiaVersionada.FirmaDeLasListas(_destino); }
-                    _ultimo = r;
-                    _avisoDeProteccion = r.AvisoDeProteccion;
+                    foreach ((string clave, ResultadoDeCopia r) in resultados) _ultimoPorAlmacen[clave] = r;
+                    _avisoDeProteccion = resultados.Values.Select(x => x.AvisoDeProteccion).FirstOrDefault(x => x is not null);
                     _motivoDeEspera = null;
-                    if (r.Correcto) _ultimaCorrecta = ahora;
+                    if (todoBien) _ultimaCorrecta = ahora;
                 }
-                await EscribirEventoAsync(r, ct).ConfigureAwait(false);
+                // Quien pidió la copia recibe el detalle de SU almacén; de los demás, solo si fallaron (sin sus rutas ni sus archivos).
+                resultados.TryGetValue(llamador, out ResultadoDeCopia? mio);
+                string? error = todoBien ? null
+                    : string.Join(" ", resultados.Where(x => !x.Value.Correcto)
+                                                 .Select(x => (x.Key == llamador ? "" : "(copia de otro usuario) ") + x.Value.Error));
                 return new
                 {
-                    exito = r.Correcto,
-                    error = r.Error,
-                    id = r.Instantanea?.Id,
-                    archivos = r.Instantanea?.Entradas.Count ?? 0,
-                    nuevos = r.ArchivosNuevos,
-                    omitidos = r.Instantanea?.Omitidos.Count ?? 0,
-                    sospechosa = r.Instantanea?.Sospechosa ?? false,
-                    motivo_sospecha = r.Instantanea?.MotivoSospecha,
-                    aviso_proteccion = r.AvisoDeProteccion
+                    exito = todoBien,
+                    error,
+                    id = mio?.Instantanea?.Id,
+                    archivos = mio?.Instantanea?.Entradas.Count ?? 0,
+                    nuevos = mio?.ArchivosNuevos ?? 0,
+                    omitidos = mio?.Instantanea?.Omitidos.Count ?? 0,
+                    sospechosa = mio?.Instantanea?.Sospechosa ?? false,
+                    motivo_sospecha = mio?.Instantanea?.MotivoSospecha,
+                    aviso_proteccion = mio?.AvisoDeProteccion ?? avisoDeRaices
                 };
             }
             finally { _paso.Release(); }
+        }
+
+        /// <summary>
+        /// Antes de copiar: crea <c>&lt;destino&gt;\NexoCopiasPorUsuario</c> y la deja solo para SYSTEM y Administradores (sin listar: nadie ve los
+        /// SID de los demás; cada usuario llega a su almacén sin poder listar lo de arriba). Si ya existe y es un enlace, NO se copia: podría
+        /// llevar las copias a una carpeta que alguien sí puede leer. El almacén compartido de antes se vuelve solo de administradores.
+        /// Devuelve si se puede seguir y, si algo quedó sin proteger, el motivo.
+        /// </summary>
+        private (bool Seguir, string? Aviso) PrepararRaices()
+        {
+            try
+            {
+                string destino = Path.GetFullPath(_destino);
+                string porUsuario = Path.Combine(destino, CopiaVersionada.CarpetaPorUsuario);
+                Directory.CreateDirectory(porUsuario);
+                if ((File.GetAttributes(porUsuario) & FileAttributes.ReparsePoint) != 0)
+                    return (false, "«" + porUsuario + "» es un enlace a otra carpeta: no se copia ahí. Bórralo (es solo el enlace) y vuelve a copiar.");
+                if (_proteger is null) return (true, null);
+                string? aviso = _proteger(porUsuario, null);
+                string compartido = Path.Combine(destino, CopiaVersionada.CarpetaDeCopias);
+                string? avisoCompartido = Directory.Exists(compartido) ? _proteger(compartido, null) : null;
+                return (true, aviso ?? (avisoCompartido is null ? null : "Copias anteriores (" + compartido + "): " + avisoCompartido));
+            }
+            // Si ni siquiera se puede crear, la propia copia fallará al preparar su almacén y lo dirá con su motivo.
+            catch (Exception e) { return (true, "No se pudo proteger la carpeta de copias por usuario: " + e.Message); }
         }
 
         /// <summary>Cada cuánto se comprueba que el destino sigue ahí mientras se copia. Interno: las pruebas lo acortan.</summary>
@@ -320,36 +420,57 @@ namespace Nexo.Service
             catch (Exception) when (!ct.IsCancellationRequested) { /* el vault puede no estar: la copia ya se hizo */ }
         }
 
-        private int? ContarSospechosas()
+        private static int? ContarSospechosas(string almacen)
         {
-            try { return CopiaVersionada.Listar(_destino, out _).Count(i => i.Sospechosa); }
+            try { return CopiaVersionada.Listar(almacen, out _).Count(i => i.Sospechosa); }
             catch { return null; }
+        }
+
+        /// <summary>Vuelve a contar las sospechosas de un almacén y recuerda con qué estado de sus listas se contó.</summary>
+        private void RecontarSospechosas(string almacen)
+        {
+            string firma = CopiaVersionada.FirmaDeLasListas(almacen);
+            int? n = ContarSospechosas(almacen);
+            lock (_candado)
+            {
+                _sospechosasPorAlmacen.TryGetValue(almacen, out var antes);
+                _sospechosasPorAlmacen[almacen] = (firma, n ?? antes.Sospechosas);
+            }
         }
 
         private string? AvisoDeProteccion() { lock (_candado) return _avisoDeProteccion; }
 
+        /// <summary>Si la carpeta va al almacén de esa clave (su dueño es ese usuario, o no es de nadie y la clave es la de administradores).</summary>
+        private bool EsDe(string carpeta, string clave)
+            => string.Equals(_duenoDe(carpeta) is { } sid && AlmacenDe(sid) is not null ? sid : CopiaVersionada.ClaveDeAdministradores, clave, StringComparison.OrdinalIgnoreCase);
+
         private object Estado()
         {
+            // Todo lo que habla de copias concretas (versiones, sospechosas, la última copia, las carpetas) es del almacén DEL LLAMADOR.
+            string llamador = ClaveDelLlamador();
+            string? almacen = AlmacenDe(llamador);
             ResultadoDeCopia? u; DateTimeOffset? ok; string? espera; DateTimeOffset? intento;
-            lock (_candado) { u = _ultimo; ok = _ultimaCorrecta; espera = _motivoDeEspera; intento = _ultimoIntento; }
+            lock (_candado) { _ultimoPorAlmacen.TryGetValue(llamador, out u); ok = _ultimaCorrecta; espera = _motivoDeEspera; intento = _ultimoIntento; }
             bool disponible = _destinoDisponible(_destino);
-            if (disponible)
-            {
-                string firma = CopiaVersionada.FirmaDeLasListas(_destino);
-                bool falta; lock (_candado) falta = _sospechosas is null || _firmaDeListas != firma;
-                if (falta) { int? c = ContarSospechosas(); lock (_candado) { _sospechosas = c ?? _sospechosas; _firmaDeListas = firma; } }
-            }
-            int? sospechosas; lock (_candado) sospechosas = _sospechosas;
-            (IReadOnlyList<string> carpetas, IReadOnlyList<CarpetaSinSenuelo> descartadas) = _carpetas();
+            int? sospechosas = null;
             int versiones = 0, ilegibles = 0;
-            if (disponible)
+            if (disponible && almacen is not null)
             {
-                try { versiones = CopiaVersionada.Listar(_destino, out ilegibles).Count; } catch { ilegibles = 1; }
+                string firma = CopiaVersionada.FirmaDeLasListas(almacen);
+                bool falta; lock (_candado) falta = !_sospechosasPorAlmacen.TryGetValue(almacen, out var c) || c.Sospechosas is null || c.Firma != firma;
+                if (falta) RecontarSospechosas(almacen);
+                lock (_candado) sospechosas = _sospechosasPorAlmacen.TryGetValue(almacen, out var c2) ? c2.Sospechosas : null;
+                try { versiones = CopiaVersionada.Listar(almacen, out ilegibles).Count; } catch { ilegibles = 1; }
             }
+            (IReadOnlyList<string> todas, IReadOnlyList<CarpetaSinSenuelo> todasDescartadas) = _carpetas();
+            List<string> carpetas = todas.Where(c => EsDe(c, llamador)).ToList();
+            List<CarpetaSinSenuelo> descartadas = todasDescartadas.Where(x => EsDe(x.Carpeta, llamador)).ToList();
             return new
             {
                 activo = true,
                 destino = _destino,
+                // Donde están las copias de quien pregunta: la ventana lista, verifica y restaura desde aquí, con sus permisos.
+                destino_propio = almacen,
                 destino_disponible = disponible,
                 versiones_a_conservar = _versiones,
                 versiones_en_destino = versiones,
@@ -380,7 +501,7 @@ namespace Nexo.Service
                 aviso = espera,
                 // null = protegida por la última copia, o todavía no se ha hecho ninguna en esta sesión del servicio.
                 aviso_proteccion = AvisoDeProteccion(),
-                nota = "La copia no está cifrada. La carpeta de copias solo la pueden cambiar SYSTEM y los administradores, pero un programa con permisos de administrador sí podría borrarla: lo ideal es un disco externo que solo se conecta para copiar."
+                nota = "La copia no está cifrada. Tus copias solo las puedes leer tú (y los administradores), y solo las pueden cambiar SYSTEM y los administradores, pero un programa con permisos de administrador sí podría borrarlas: lo ideal es un disco externo que solo se conecta para copiar."
             };
         }
 

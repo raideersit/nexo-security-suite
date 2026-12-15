@@ -64,7 +64,7 @@ namespace Nexo.Vuln.Windows.Demo
                 Check(ProteccionDeCopiaWindows.EstaProtegida(carpeta), "EstaProtegida lo confirma releyendo los permisos");
                 string ic = Icacls(carpeta);
                 Check(QuienMasPuedeEscribir(ic) is null, "icacls (otra herramienta) confirma: solo SYSTEM y Administradores pueden escribir", QuienMasPuedeEscribir(ic));
-                Check(ic.Contains("(RX)", StringComparison.Ordinal), "y los Usuarios conservan leer y ejecutar (la ventana restaura y verifica leyendo)");
+                Check(!ic.Contains("(RX)", StringComparison.Ordinal), "y nadie más puede leer: ni los Usuarios en general (antes sí, y cualquiera leía las copias de los demás)", ic);
                 DirectorySecurity seg = new DirectoryInfo(carpeta).GetAccessControl();
                 Check(seg.AreAccessRulesProtected, "sin herencia de la carpeta de arriba");
 
@@ -85,6 +85,27 @@ namespace Nexo.Vuln.Windows.Demo
                 new DirectoryInfo(carpeta).SetAccessControl(abierta);
                 Check(!ProteccionDeCopiaWindows.EstaProtegida(carpeta), "si alguien le da «modificar» a Usuarios autenticados, EstaProtegida lo detecta");
                 Check(ProteccionDeCopiaWindows.Proteger(carpeta) is null && ProteccionDeCopiaWindows.EstaProtegida(carpeta) && QuienMasPuedeEscribir(Icacls(carpeta)) is null, "y volver a protegerla lo corrige");
+
+                // Un almacén de antes: lectura para todos los Usuarios. Debe contar como NO protegido, para que la siguiente copia lo corrija.
+                var deAntes = new DirectorySecurity();
+                deAntes.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+                foreach (WellKnownSidType t in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
+                    deAntes.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(t, null), FileSystemRights.FullControl,
+                        InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+                deAntes.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.ReadAndExecute,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+                new DirectoryInfo(carpeta).SetAccessControl(deAntes);
+                Check(!ProteccionDeCopiaWindows.EstaProtegida(carpeta), "un almacén de antes (los Usuarios leen) cuenta como NO protegido");
+                Check(ProteccionDeCopiaWindows.Proteger(carpeta) is null && ProteccionDeCopiaWindows.EstaProtegida(carpeta) && !Icacls(previo).Contains("(RX)", StringComparison.Ordinal),
+                      "y protegerlo quita la lectura, también a lo que ya había dentro");
+
+                // Con un lector: solo ese usuario lee, además de SYSTEM y Administradores.
+                SecurityIdentifier yo = WindowsIdentity.GetCurrent().User!;
+                Check(!ProteccionDeCopiaWindows.EstaProtegida(carpeta, yo), "sin lectura para el dueño del almacén, no cuenta como protegido para él");
+                Check(ProteccionDeCopiaWindows.Proteger(carpeta, yo) is null && ProteccionDeCopiaWindows.EstaProtegida(carpeta, yo),
+                      "protegerlo con un lector se lo da solo a él");
+                Check(!ProteccionDeCopiaWindows.EstaProtegida(carpeta, new SecurityIdentifier("S-1-5-21-1111111111-2222222222-3333333333-1001")),
+                      "y para cualquier otro usuario esa carpeta no está «bien protegida» (él podría leerla)");
             }
             finally
             {

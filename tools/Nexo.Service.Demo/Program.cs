@@ -22,13 +22,24 @@ namespace Nexo.Service.Demo
         private static readonly AlmacenEnMemoria Almacen = new AlmacenEnMemoria();
         private static readonly MotorFalso Motor = new MotorFalso();
         private static string _carpetaQ = "";
-        private static readonly bool EsAdmin =
+        private static readonly bool EsAdmin = OperatingSystem.IsWindows() &&
             new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
                 .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
 
-        public static async Task<int> Main()
+        public static async Task<int> Main(string[] args)
         {
             Console.OutputEncoding = new UTF8Encoding(false);
+
+            // Solo las pruebas de la copia versionada: no tocan el pipe ni APIs de Windows, así que también corren en Linux.
+            if (args.Contains("--solo-copia"))
+            {
+                await ProbarCopiaDelServicio().ConfigureAwait(false);
+                await ProbarCopiaContratoConLaVentana().ConfigureAwait(false);
+                await ProbarCopiaProteccionYDescarte().ConfigureAwait(false);
+                await ProbarCopiaPorUsuario().ConfigureAwait(false);
+                Console.WriteLine(_fallos == 0 ? "TODAS LAS VERIFICACIONES PASARON" : _fallos + " VERIFICACIONES FALLIDAS");
+                return _fallos == 0 ? 0 : 1;
+            }
 
             string raiz = Path.Combine(Path.GetTempPath(), "nexo-service-demo-" + Guid.NewGuid().ToString("N"));
             string vault = Path.Combine(raiz, "vault");
@@ -52,6 +63,7 @@ namespace Nexo.Service.Demo
                 await ProbarCopiaDelServicio().ConfigureAwait(false);
                 await ProbarCopiaContratoConLaVentana().ConfigureAwait(false);
                 await ProbarCopiaProteccionYDescarte().ConfigureAwait(false);
+                await ProbarCopiaPorUsuario().ConfigureAwait(false);
                 await ProbarAlertasDelServicio().ConfigureAwait(false);
                 ProbarAprobacionDeOtroUsuario();
                 await ProbarTiempoReal(Path.Combine(raiz, "vault5"), "nexo-service-demo-" + Guid.NewGuid().ToString("N"), raiz).ConfigureAwait(false);

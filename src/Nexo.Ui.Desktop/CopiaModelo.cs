@@ -103,7 +103,7 @@ namespace Nexo.Ui.Desktop
 
                 // La lista de versiones se lee del disco de destino, en este proceso. Solo con el destino conectado.
                 _versiones = Array.Empty<Instantanea>();
-                if (_ultima.Valor is { Activo: true, DestinoDisponible: true, Destino: { } d })
+                if (_ultima.Valor is { Activo: true, DestinoDisponible: true, Almacen: { } d })
                 {
                     try { _versiones = await Task.Run(() => _listar(d), ct).ConfigureAwait(true); }
                     catch (Exception ex) when (ex is not OperationCanceledException) { Mensaje = "No se pudo leer la lista de copias del disco (" + ex.GetType().Name + ")."; }
@@ -149,7 +149,7 @@ namespace Nexo.Ui.Desktop
         /// <summary>Restaura la versión elegida a una carpeta nueva o vacía. Nunca pisa nada.</summary>
         public async Task RestaurarAsync(string carpetaNueva, CancellationToken ct = default)
         {
-            if (!PuedeRestaurar || _seleccionada is null || Estado?.Destino is not { } destino) return;
+            if (!PuedeRestaurar || _seleccionada is null || Estado?.Almacen is not { } destino) return;
             string id = _seleccionada;
             _ocupado = true;
             Mensaje = "Restaurando...";
@@ -171,7 +171,7 @@ namespace Nexo.Ui.Desktop
         /// </summary>
         public async Task DescartarSospechaAsync(CancellationToken ct = default)
         {
-            if (!PuedeDescartar || _seleccionada is null || Estado?.Destino is not { } destino) return;
+            if (!PuedeDescartar || _seleccionada is null || Estado?.Almacen is not { } destino) return;
             string id = _seleccionada;
             _ocupado = true;
             Calcular();
@@ -186,7 +186,7 @@ namespace Nexo.Ui.Desktop
         /// <summary>Comprueba que todo el contenido guardado está y no cambió (lee todo el disco de copias: puede tardar).</summary>
         public async Task VerificarAsync(CancellationToken ct = default)
         {
-            if (!PuedeVerificar || Estado?.Destino is not { } destino) return;
+            if (!PuedeVerificar || Estado?.Almacen is not { } destino) return;
             _ocupado = true;
             Mensaje = "Comprobando las copias...";
             Calcular();

@@ -33,7 +33,7 @@ namespace Nexo.Service.Demo
                 var w = new EscritorFalso();
                 var ahora = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
                 var ausente = new CarpetaSinSenuelo(@"C:\Users\ana\OneDrive\Escritorio", "carpeta de OneDrive");
-                var m = new ModuloCopia(() => (new[] { docs, Path.Combine(raiz, "no-existe") }, new[] { ausente }), destino, 3, null, w, reloj: () => ahora);
+                var m = new ModuloCopia(() => (new[] { docs, Path.Combine(raiz, "no-existe") }, new[] { ausente }), destino, 3, null, w, reloj: () => ahora, duenoDe: _ => ClaveDePrueba);
                 Check(m.Metodos.SequenceEqual(new[] { "copia.estado", "copia.hacer", "copia.descartar" }), "tres métodos: ninguno restaura, ninguno cambia destino ni carpetas");
 
                 var e0 = (await PedirSenuelos(m, "copia.estado", null)).R!.Value;
@@ -145,7 +145,7 @@ namespace Nexo.Service.Demo
                 for (int i = 0; i < 25; i++) File.WriteAllText(Path.Combine(d, "f" + i), "x" + i);
                 var w = new EscritorFalso();
                 var ahora = DateTimeOffset.Now;
-                var m = new ModuloCopia(() => (new[] { d }, Array.Empty<CarpetaSinSenuelo>()), Path.Combine(r2, "c"), 1, null, w, reloj: () => ahora);
+                var m = new ModuloCopia(() => (new[] { d }, Array.Empty<CarpetaSinSenuelo>()), Path.Combine(r2, "c"), 1, null, w, reloj: () => ahora, duenoDe: _ => ClaveDePrueba);
                 await PedirSenuelos(m, "copia.hacer", null);
                 for (int i = 0; i < 25; i++) File.WriteAllText(Path.Combine(d, "f" + i), "CIFRADO" + i);
                 ahora = ahora.AddMinutes(5);
@@ -159,8 +159,8 @@ namespace Nexo.Service.Demo
                 var e3 = (await PedirSenuelos(m, "copia.estado", null)).R!.Value;
                 Check(!e3.GetProperty("ultimo").GetProperty("sospechosa").GetBoolean() && e3.GetProperty("sospechosas_guardadas").GetInt32() == 1 && e3.GetProperty("versiones_en_destino").GetInt32() == 3,
                       "una copia normal DESPUÉS no borra la sospechosa ni la buena (3 versiones, 1 sospechosa guardada): la alarma no se apaga sola");
-                string idSospechosa = CopiaVersionada.Listar(Path.Combine(r2, "c"), out _).Single(v => v.Sospechosa).Id;
-                Check(CopiaVersionada.DescartarSospecha(Path.Combine(r2, "c"), idSospechosa).Correcto, "la persona descarta la sospecha (como lo hace la ventana)");
+                string idSospechosa = CopiaVersionada.Listar(AlmacenDePrueba(Path.Combine(r2, "c")), out _).Single(v => v.Sospechosa).Id;
+                Check(CopiaVersionada.DescartarSospecha(AlmacenDePrueba(Path.Combine(r2, "c")), idSospechosa).Correcto, "la persona descarta la sospecha (como lo hace la ventana)");
                 var e4 = (await PedirSenuelos(m, "copia.estado", null)).R!.Value;
                 Check(e4.GetProperty("sospechosas_guardadas").GetInt32() == 0, "el servicio se entera sin hacer otra copia: 0 sospechosas guardadas");
             }
@@ -183,7 +183,7 @@ namespace Nexo.Service.Demo
                 string d = Path.Combine(raiz, "d"); Directory.CreateDirectory(d);
                 for (int i = 0; i < 25; i++) File.WriteAllText(Path.Combine(d, "f" + i), "x" + i);
                 var ahora = DateTimeOffset.Now;
-                var m = new ModuloCopia(() => (new[] { d }, new[] { new CarpetaSinSenuelo(@"C:\x\OneDrive\y", "carpeta de OneDrive") }), Path.Combine(raiz, "c"), 3, TimeSpan.FromHours(2), new EscritorFalso(), reloj: () => ahora);
+                var m = new ModuloCopia(() => (new[] { d }, new[] { new CarpetaSinSenuelo(@"C:\x\OneDrive\y", "carpeta de OneDrive") }), Path.Combine(raiz, "c"), 3, TimeSpan.FromHours(2), new EscritorFalso(), reloj: () => ahora, duenoDe: _ => ClaveDePrueba);
 
                 var antes = Nexo.Ui.Desktop.Nucleo.LectorDeCopia.Estado(Cruda((await PedirSenuelos(m, "copia.estado", null)).R!.Value));
                 Check(antes.Valor is { Activo: true, DestinoDisponible: true, Ultimo: null, UltimaCorrecta: null, AutomaticaCadaHoras: 2, VersionesEnDestino: 0, VersionesAConservar: 3 }
