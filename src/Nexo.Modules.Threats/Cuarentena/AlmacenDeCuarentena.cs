@@ -16,8 +16,12 @@ using Nexo.Reports.Model;
 
 namespace Nexo.Modules.Threats.Cuarentena
 {
+    /// <param name="Dueno">
+    /// SID de quien lo puso en cuarentena (con cuya identidad se leyó y se retiró el original). Solo ese usuario y los administradores lo ven,
+    /// lo restauran o lo purgan. null en las entradas de antes de guardarlo: esas son solo de administradores.
+    /// </param>
     public sealed record ElementoDeCuarentena(
-        string Id, string RutaOriginal, long Bytes, string Sha256, string? Firma, DateTimeOffset Fecha);
+        string Id, string RutaOriginal, long Bytes, string Sha256, string? Firma, DateTimeOffset Fecha, string? Dueno = null);
 
     /// <summary>Plan de cuarentena propuesto, todavia sin aplicar.</summary>
     public sealed class VistaPreviaCuarentena
@@ -204,7 +208,7 @@ namespace Nexo.Modules.Threats.Cuarentena
         /// (si no, un usuario haria borrar a SYSTEM archivos que a el no le dejan).
         /// </param>
         public async Task<ResultadoCuarentena> AplicarAsync(
-            VistaPreviaCuarentena vista, TokenDeCambio token, CancellationToken ct = default, IAccesoAArchivos? acceso = null)
+            VistaPreviaCuarentena vista, TokenDeCambio token, CancellationToken ct = default, IAccesoAArchivos? acceso = null, string? dueno = null)
         {
             IAccesoAArchivos a = acceso ?? AccesoDirecto.Instancia;
             if (vista is null) throw new ArgumentNullException(nameof(vista));
@@ -227,7 +231,7 @@ namespace Nexo.Modules.Threats.Cuarentena
                 string? motivo = MotivoDeRechazo(d.Ruta);
                 if (motivo is not null) { omitidos.Add(d.Ruta + " — " + motivo); continue; }
 
-                (ElementoDeCuarentena? item, string? error) = Mover(d, a);
+                (ElementoDeCuarentena? item, string? error) = Mover(d, a, dueno);
                 if (item is null) { omitidos.Add(d.Ruta + " — " + error); continue; }
 
                 movidos.Add(item);
@@ -238,7 +242,7 @@ namespace Nexo.Modules.Threats.Cuarentena
             return new ResultadoCuarentena(movidos, omitidos);
         }
 
-        private (ElementoDeCuarentena?, string?) Mover(Deteccion d, IAccesoAArchivos a)
+        private (ElementoDeCuarentena?, string?) Mover(Deteccion d, IAccesoAArchivos a, string? dueno)
         {
             byte[] contenido;
             DateTimeOffset modificado;
@@ -286,7 +290,7 @@ namespace Nexo.Modules.Threats.Cuarentena
                 var meta = new Metadatos
                 {
                     Id = id, RutaOriginal = d.Ruta, Bytes = contenido.Length, Sha256 = sha,
-                    Firma = d.Firma, Fecha = _reloj(), Clave = Convert.ToBase64String(clave)
+                    Firma = d.Firma, Fecha = _reloj(), Clave = Convert.ToBase64String(clave), Dueno = dueno
                 };
                 File.WriteAllText(rutaMeta, JsonSerializer.Serialize(meta, Json), new UTF8Encoding(false));
 
@@ -311,7 +315,7 @@ namespace Nexo.Modules.Threats.Cuarentena
                 return (null, "no se pudo retirar el original (en uso o sin permisos); se deshizo la copia");
             }
 
-            return (new ElementoDeCuarentena(id, d.Ruta, contenido.Length, sha, d.Firma, _reloj()), null);
+            return (new ElementoDeCuarentena(id, d.Ruta, contenido.Length, sha, d.Firma, _reloj(), dueno), null);
         }
 
         // ============================================================
@@ -326,7 +330,7 @@ namespace Nexo.Modules.Threats.Cuarentena
             {
                 Metadatos? m = LeerMeta(f);
                 if (m is not null && File.Exists(Path.Combine(_carpeta, m.Id + ".nxq")))
-                    lista.Add(new ElementoDeCuarentena(m.Id, m.RutaOriginal, m.Bytes, m.Sha256, m.Firma, m.Fecha));
+                    lista.Add(new ElementoDeCuarentena(m.Id, m.RutaOriginal, m.Bytes, m.Sha256, m.Firma, m.Fecha, m.Dueno));
             }
             return lista.OrderBy(e => e.Fecha).ToList();
         }
@@ -389,11 +393,23 @@ namespace Nexo.Modules.Threats.Cuarentena
         // ============================================================
         public static bool HaVencido(ElementoDeCuarentena e, DateTimeOffset ahora) => e.Fecha + Retencion <= ahora;
 
+        /// <summary>
+        /// Si un llamador puede ver (y por tanto restaurar o purgar) una entrada: su dueño, o un administrador con token elevado. Sin identidad
+        /// conocida, nada. Una entrada sin dueño (de antes de guardarlo) solo la ven los administradores.
+        /// </summary>
+        /// <param name="sid">SID de quien llama, o null si no se pudo identificar.</param>
+        public static bool PuedeVer(ElementoDeCuarentena e, string? sid, bool esAdministrador)
+        {
+            if (esAdministrador) return sid is not null;
+            return e.Dueno is not null && sid is not null && string.Equals(e.Dueno, sid, StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>Lista las entradas vencidas. No elimina nada.</summary>
-        public VistaPreviaPurga PrepararPurga()
+        /// <param name="incluir">Cuáles puede purgar quien lo pide (el servicio: solo las suyas, o todas si es administrador). null = todas.</param>
+        public VistaPreviaPurga PrepararPurga(Func<ElementoDeCuarentena, bool>? incluir = null)
         {
             DateTimeOffset ahora = _reloj();
-            var vencidas = Listar().Where(e => HaVencido(e, ahora)).ToList();
+            var vencidas = Listar().Where(e => HaVencido(e, ahora) && (incluir is null || incluir(e))).ToList();
             return new VistaPreviaPurga(vencidas, TokenDeCambio.Emitir(VistaPreviaPurga.Lineas(vencidas), ahora));
         }
 
@@ -529,6 +545,7 @@ namespace Nexo.Modules.Threats.Cuarentena
             public string? Firma { get; set; }
             public DateTimeOffset Fecha { get; set; }
             public string Clave { get; set; } = "";
+            public string? Dueno { get; set; }
         }
     }
 }
