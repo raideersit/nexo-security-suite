@@ -214,7 +214,7 @@ namespace Nexo.Modules.Cleanup.Junk
                         elementos.Add(new ElementoLimpiable(
                             v.RutaCanonica, info.Length,
                             new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
-                            regla.Id, regla.Categoria));
+                            regla.Id, regla.Categoria, guardia.RaicesPermitidas[0]));
                     }
                     catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                     {
@@ -347,45 +347,31 @@ namespace Nexo.Modules.Cleanup.Junk
             }
 
             var reloj = Stopwatch.StartNew();
-            var aBorrar = new List<(string Ruta, long Bytes)>();
-            var descartados = new List<string>();
+            var omitidos = new List<string>();
+            int eliminados = 0;
+            long bytesLiberados = 0;
 
-            // Segunda pasada del guardia, justo antes de borrar. El estado del
-            // disco pudo cambiar desde la vista previa.
-            foreach (ElementoLimpiable e in vista.Elementos)
+            // Segunda pasada del guardia, justo antes de borrar: el disco pudo cambiar desde la vista previa. Se valida y se
+            // borra por lotes pequenos para que entre comprobar un archivo y borrarlo pase el menor tiempo posible.
+            foreach (ElementoLimpiable[] lote in vista.Elementos.Chunk(TamanoDeLote))
             {
                 ct.ThrowIfCancellationRequested();
-
-                string? carpeta = Path.GetDirectoryName(e.Ruta);
-                if (string.IsNullOrEmpty(carpeta)) { descartados.Add(e.Ruta + " — sin carpeta"); continue; }
-
-                var guardia = new GuardiaDeRutas(TimeSpan.Zero).PermitirRaiz(carpeta);
-                ResultadoValidacion v = guardia.Validar(e.Ruta, ahora);
-                if (!v.Aceptada) { descartados.Add(e.Ruta + " — " + v.Motivo); continue; }
-
-                try
+                var aBorrar = new List<(string Ruta, long Bytes)>(lote.Length);
+                foreach (ElementoLimpiable e in lote)
                 {
-                    var info = new FileInfo(e.Ruta);
-                    if (info.Length != e.Bytes)
-                    {
-                        descartados.Add(e.Ruta + " — cambio de tamano desde la vista previa");
-                        continue;
-                    }
+                    string? motivo = MotivoParaNoBorrar(e, ahora);
+                    if (motivo is null) aBorrar.Add((e.Ruta, e.Bytes));
+                    else omitidos.Add(e.Ruta + " — " + motivo);
                 }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                {
-                    descartados.Add(e.Ruta + " — " + ex.GetType().Name);
-                    continue;
-                }
+                if (aBorrar.Count == 0) continue;
 
-                aBorrar.Add((e.Ruta, e.Bytes));
+                ResultadoBorrado parcial = _borrador.Borrar(aBorrar);
+                eliminados += parcial.Eliminados;
+                bytesLiberados += parcial.BytesLiberados;
+                omitidos.AddRange(parcial.Omitidos);
             }
-
-            ResultadoBorrado resultado = _borrador.Borrar(aBorrar);
             reloj.Stop();
-
-            var omitidos = new List<string>(descartados);
-            omitidos.AddRange(resultado.Omitidos);
+            var resultado = new ResultadoBorrado(eliminados, bytesLiberados, Array.Empty<string>());
 
             var categorias = vista.Elementos
                 .Select(e => e.Categoria)
@@ -413,6 +399,40 @@ namespace Nexo.Modules.Cleanup.Junk
             await _reportes.EscribirAsync(evento, ct).ConfigureAwait(false);
 
             return new ResultadoBorrado(resultado.Eliminados, resultado.BytesLiberados, omitidos);
+        }
+
+        /// <summary>Archivos que se validan y se borran juntos (la Papelera agradece lotes; el guardia, que sean cortos).</summary>
+        private const int TamanoDeLote = 64;
+
+        /// <summary>
+        /// null si el archivo puede borrarse ahora; si no, el motivo. Se valida contra la carpeta de la REGLA
+        /// (<see cref="ElementoLimpiable.Raiz"/>), no contra la carpeta del propio archivo: con esta ultima el guardia no tenia
+        /// ninguna carpeta intermedia que revisar, y una subcarpeta cambiada por una union (junction) o un enlace despues de la
+        /// vista previa llevaba el borrado fuera de la raiz.
+        /// </summary>
+        private static string? MotivoParaNoBorrar(ElementoLimpiable e, DateTimeOffset ahora)
+        {
+            if (string.IsNullOrEmpty(e.Raiz)) return "sin carpeta de la regla";
+
+            GuardiaDeRutas guardia;
+            try { guardia = new GuardiaDeRutas(TimeSpan.Zero).PermitirRaiz(e.Raiz); }
+            catch (ArgumentException) { return "la carpeta de la regla no es valida"; }
+
+            ResultadoValidacion v = guardia.Validar(e.Ruta, ahora);
+            if (!v.Aceptada) return v.Motivo.ToString();
+
+            // La antiguedad minima se comprobo en la vista previa; aqui basta con que sea EL MISMO archivo que se aprobo.
+            try
+            {
+                var info = new FileInfo(e.Ruta);
+                if (info.Length != e.Bytes) return "cambio de tamano desde la vista previa";
+                if (new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero) != e.Modificado) return "cambio desde la vista previa";
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return ex.GetType().Name;
+            }
+            return null;
         }
 
         private static string ConstruirDetalleOmitidos(List<string> omitidos)
