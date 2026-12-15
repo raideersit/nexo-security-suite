@@ -168,12 +168,21 @@ namespace Nexo.Modules.Identity.Autocompletado
 
         private readonly string _nombre;
         private readonly TimeSpan _conectar, _respuesta;
+        private readonly Func<NamedPipeClientStream, string?>? _verificarServidor;
 
-        public RelevoNativo(string nombrePipe, TimeSpan? conectar = null, TimeSpan? respuesta = null)
+        /// <param name="verificarServidor">
+        /// Se llama con el pipe YA conectado y ANTES de mandarle nada: null si quien lo atiende es la ventana de Nexo; si no, el motivo, y no se le
+        /// manda el mensaje. Hace falta porque <see cref="PipeOptions.CurrentUserOnly"/> solo garantiza que el servidor es de TU usuario: con
+        /// Nexo cerrado, cualquier programa tuyo puede crear el pipe con ese nombre y recibir la clave de emparejamiento del navegador (y con
+        /// ella pedir contraseñas cuando Nexo se abra). El host nativo comprueba la ruta del ejecutable del servidor; null = no se comprueba.
+        /// </param>
+        public RelevoNativo(string nombrePipe, TimeSpan? conectar = null, TimeSpan? respuesta = null,
+                            Func<NamedPipeClientStream, string?>? verificarServidor = null)
         {
             _nombre = nombrePipe;
             _conectar = conectar ?? ConectarPorOmision;
             _respuesta = respuesta ?? RespuestaPorOmision;
+            _verificarServidor = verificarServidor;
         }
 
         /// <returns>0 si el navegador cerró limpiamente; 2 si mandó una trama no válida (se deja de leer: no hay forma de resincronizar).</returns>
@@ -203,6 +212,15 @@ namespace Nexo.Modules.Identity.Autocompletado
             {
                 // CurrentUserOnly: el pipe existe pero es de otro usuario. No se le manda nada.
                 return CanalDeAutocompletado.Respuesta("error", "el canal de Nexo no pertenece a tu usuario: no se usa");
+            }
+            if (_verificarServidor is not null)
+            {
+                string? motivo;
+                try { motivo = _verificarServidor(cliente); }
+                catch (Exception ex) { motivo = "no se pudo comprobar (" + ex.GetType().Name + ")"; }
+                if (motivo is not null)
+                    return CanalDeAutocompletado.Respuesta("error",
+                        "el canal de Nexo lo atiende otro programa, no la ventana de Nexo (" + motivo + "): no se le manda nada");
             }
 
             try

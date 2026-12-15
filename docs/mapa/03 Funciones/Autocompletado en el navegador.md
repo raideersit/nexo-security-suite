@@ -22,6 +22,8 @@ Tipos de evento: `autocompletado-emparejado`, `autocompletado-rechazado`, `autoc
 
 ## Seguridad
 - Emparejado explícito; rellenar sin que se pida queda registrado como `autocompletado-no-solicitado`.
+- El host nativo comprueba qué programa atiende el pipe antes de mandarle nada: solo la ventana de Nexo corriendo desde Archivos de programa (o desde la carpeta de instalación del propio host). Así, con Nexo cerrado, otro programa del usuario no puede crear el pipe y quedarse con la clave de emparejamiento.
+- Límite conocido: la clave de emparejamiento vive en `chrome.storage.local`, un archivo del perfil del navegador que cualquier programa del mismo usuario puede leer. El emparejamiento protege frente a otros usuarios y frente a páginas web, no frente a un programa malicioso que ya corre con tu usuario.
 
 ## Estado
 Se registra con `nexo-autocompletar.exe --instalar`, sin administrador.
