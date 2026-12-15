@@ -27,6 +27,10 @@ namespace Nexo.Modules.Threats.Ransomware
     //   - Podar solo borra dentro de la carpeta de copias de Nexo, y no poda si no pudo leer algún manifiesto
     //     (no puede saber qué contenido sigue en uso).
     //
+    //  Un almacén por usuario: el servicio llama a Copiar una vez por cada dueño, con DestinoDeUsuario como destino, y el gancho
+    //  ProtegerCarpeta deja leer ese almacén solo a su dueño. Antes había un único almacén con lectura para todos los Usuarios,
+    //  y en un equipo compartido cualquiera leía las copias de los documentos de los demás.
+    //
     //  Lo que NO hace: no cifra la copia (quien lea el destino lee tus archivos: usa un disco que guardes) y no
     //  protege el destino de un ransomware con permisos de administrador: lo ideal es un disco externo que solo se
     //  conecta para copiar. Se dice en la ventana. Contra un programa de usuario normal sí hay una defensa: el
@@ -56,6 +60,26 @@ namespace Nexo.Modules.Threats.Ransomware
     public static class CopiaVersionada
     {
         public const string CarpetaDeCopias = "NexoCopias";
+
+        /// <summary>
+        /// Carpeta, dentro del destino, con un almacén por usuario: <c>&lt;destino&gt;\NexoCopiasPorUsuario\&lt;SID&gt;\NexoCopias</c>. Cada almacén solo
+        /// lo puede leer su dueño (además de SYSTEM y Administradores): así un usuario no lee las copias de los documentos de otro.
+        /// </summary>
+        public const string CarpetaPorUsuario = "NexoCopiasPorUsuario";
+
+        /// <summary>Clave del almacén de las carpetas cuyo dueño no es una cuenta de usuario: solo lo leen SYSTEM y Administradores.</summary>
+        public const string ClaveDeAdministradores = "administradores";
+
+        /// <summary>
+        /// El destino que corresponde a una clave (un SID o <see cref="ClaveDeAdministradores"/>). null si la clave no tiene forma de SID ni es la de
+        /// administradores: nunca se arma una ruta con texto arbitrario.
+        /// </summary>
+        public static string? DestinoDeUsuario(string destino, string clave)
+        {
+            if (string.IsNullOrEmpty(clave) || clave.Length > 184 || !clave.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-')) return null;
+            if (clave != ClaveDeAdministradores && !clave.StartsWith("S-1-", StringComparison.Ordinal)) return null;
+            return Path.Combine(Path.GetFullPath(destino), CarpetaPorUsuario, clave);
+        }
         private const int MinimoParaSospechar = 20;
         private const double FraccionSospechosa = 0.5;
 

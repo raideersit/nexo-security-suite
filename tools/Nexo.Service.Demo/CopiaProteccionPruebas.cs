@@ -22,15 +22,18 @@ namespace Nexo.Service.Demo
             try
             {
                 var ahora = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
-                var llamados = new List<string>();
+                var llamados = new List<(string Ruta, string? Lector)>();
                 string? respuesta = null;
+                string almacen = AlmacenDePrueba(destino);
                 var m = new ModuloCopia(() => (new[] { docs }, Array.Empty<CarpetaSinSenuelo>()), destino, 5, null, new EscritorFalso(), reloj: () => ahora,
-                                        proteger: ruta => { llamados.Add(ruta); return respuesta; });
+                                        proteger: (ruta, lector) => { llamados.Add((ruta, lector)); return respuesta; }, duenoDe: _ => ClaveDePrueba);
 
                 // ---- el gancho llega a la copia y su aviso a la respuesta y al estado
                 var h1 = await PedirSenuelos(m, "copia.hacer", null);
-                Check(h1.Ok && h1.R!.Value.GetProperty("exito").GetBoolean() && llamados.Count == 1 && llamados[0].EndsWith(CopiaVersionada.CarpetaDeCopias),
-                      "copia.hacer protege la carpeta de Nexo del destino", string.Join("|", llamados));
+                string porUsuario = Path.Combine(destino, CopiaVersionada.CarpetaPorUsuario);
+                Check(h1.Ok && h1.R!.Value.GetProperty("exito").GetBoolean()
+                      && llamados.Contains((porUsuario, null)) && llamados.Contains((Path.Combine(almacen, CopiaVersionada.CarpetaDeCopias), LectorDePrueba)),
+                      "copia.hacer protege la carpeta por usuario (sin lectores) y el almacén propio (solo su dueño lee)", string.Join("|", llamados));
                 Check(h1.R!.Value.GetProperty("aviso_proteccion").ValueKind == JsonValueKind.Null, "protegida: copia.hacer no trae aviso");
                 var e1 = (await PedirSenuelos(m, "copia.estado", null)).R!.Value;
                 Check(e1.GetProperty("aviso_proteccion").ValueKind == JsonValueKind.Null, "protegida: el estado no trae aviso");
@@ -53,8 +56,8 @@ namespace Nexo.Service.Demo
                 ahora = ahora.AddMinutes(2);
                 var h3 = await PedirSenuelos(m, "copia.hacer", null);
                 Check(h3.Ok && h3.R!.Value.GetProperty("sospechosa").GetBoolean(), "preparación: la copia con todo cambiado sale SOSPECHOSA");
-                string idSosp = CopiaVersionada.Listar(destino, out _).Single(i => i.Sospechosa).Id;
-                string idBuena = CopiaVersionada.Listar(destino, out _).First(i => !i.Sospechosa).Id;
+                string idSosp = CopiaVersionada.Listar(almacen, out _).Single(i => i.Sospechosa).Id;
+                string idBuena = CopiaVersionada.Listar(almacen, out _).First(i => !i.Sospechosa).Id;
                 Check((await PedirSenuelos(m, "copia.estado", null)).R!.Value.GetProperty("sospechosas_guardadas").GetInt32() == 1, "el estado cuenta 1 sospechosa");
 
                 Check(!(await PedirSenuelos(m, "copia.descartar", null)).Ok, "sin id: error de parámetros");
@@ -64,7 +67,7 @@ namespace Nexo.Service.Demo
                 Check(!(await PedirSenuelos(m, "copia.descartar", new { id = 5 })).Ok, "un id que no es texto: error de parámetros");
                 Check(!(await PedirSenuelos(m, "copia.descartar", new { id = idSosp, destino = @"C:\Windows" })).Ok == false, "un campo «destino» de más se ignora: no existe forma de apuntar el servicio a otra ruta");
                 // (la línea anterior ya descartó la sospechosa de verdad: se vuelve a crear abajo para el resto de pruebas)
-                Check(!CopiaVersionada.Listar(destino, out _).Any(i => i.Sospechosa), "…y ese descarte fue sobre el destino configurado, no el que mandó el cliente");
+                Check(!CopiaVersionada.Listar(almacen, out _).Any(i => i.Sospechosa), "…y ese descarte fue sobre el destino configurado, no el que mandó el cliente");
 
                 var noExiste = await PedirSenuelos(m, "copia.descartar", new { id = "20200101T000000Z" });
                 Check(noExiste.Ok && !noExiste.R!.Value.GetProperty("exito").GetBoolean() && noExiste.R.Value.GetProperty("error").GetString()!.Contains("No existe"), "un id que no existe: exito=false con el motivo");
@@ -75,16 +78,16 @@ namespace Nexo.Service.Demo
                 for (int i = 0; i < 25; i++) File.WriteAllText(Path.Combine(docs, "f" + i + ".txt"), "OTRA VEZ " + i);
                 ahora = ahora.AddMinutes(2);
                 await PedirSenuelos(m, "copia.hacer", null);
-                string idSosp2 = CopiaVersionada.Listar(destino, out _).Single(i => i.Sospechosa).Id;
+                string idSosp2 = CopiaVersionada.Listar(almacen, out _).Single(i => i.Sospechosa).Id;
                 var d = await PedirSenuelos(m, "copia.descartar", new { id = idSosp2 });
                 Check(d.Ok && d.R!.Value.GetProperty("exito").GetBoolean() && d.R.Value.GetProperty("error").ValueKind == JsonValueKind.Null, "copia.descartar da por buena la sospechosa");
-                Check(!CopiaVersionada.Listar(destino, out _).Any(i => i.Sospechosa) && CopiaVersionada.Verificar(destino).Correcto, "en el disco ya no está marcada y el contenido sigue intacto");
+                Check(!CopiaVersionada.Listar(almacen, out _).Any(i => i.Sospechosa) && CopiaVersionada.Verificar(almacen).Correcto, "en el disco ya no está marcada y el contenido sigue intacto");
                 Check((await PedirSenuelos(m, "copia.estado", null)).R!.Value.GetProperty("sospechosas_guardadas").GetInt32() == 0, "el estado ya cuenta 0 sospechosas (no espera a la próxima copia)");
 
                 // ---- no se mete en medio de una copia en curso
                 var puerta = new System.Threading.ManualResetEventSlim(false);
                 var lenta = new ModuloCopia(() => (new[] { docs }, Array.Empty<CarpetaSinSenuelo>()), Path.Combine(raiz, "lenta"), 3, null, new EscritorFalso(), reloj: () => ahora,
-                                            copiar: (c, t, ct) => { puerta.Wait(); return CopiaVersionada.Copiar(c, t, ct); }, proteger: _ => null);
+                                            copiar: (c, t, ct) => { puerta.Wait(); return CopiaVersionada.Copiar(c, t, ct); }, proteger: (_, _) => null, duenoDe: _ => ClaveDePrueba);
                 Task<(bool, int, JsonElement?)> primera = PedirSenuelos(lenta, "copia.hacer", null);
                 await Task.Delay(300);
                 var enMedio = await PedirSenuelos(lenta, "copia.descartar", new { id = "20261112T120000Z" });
@@ -97,7 +100,7 @@ namespace Nexo.Service.Demo
                 var puerta2 = new System.Threading.ManualResetEventSlim(false);
                 string destinoVence = Path.Combine(raiz, "vence");
                 var vence = new ModuloCopia(() => (new[] { docs }, Array.Empty<CarpetaSinSenuelo>()), destinoVence, 3, null, new EscritorFalso(), reloj: () => ahora,
-                                            copiar: (c, t, ct) => { puerta2.Wait(); return CopiaVersionada.Copiar(c, t, ct); }, proteger: _ => null);
+                                            copiar: (c, t, ct) => { puerta2.Wait(); return CopiaVersionada.Copiar(c, t, ct); }, proteger: (_, _) => null, duenoDe: _ => ClaveDePrueba);
                 using var peticion = new System.Threading.CancellationTokenSource();
                 Task<object?> larga = vence.ManejarAsync("copia.hacer", null, peticion.Token);
                 await Task.Delay(300);
@@ -114,8 +117,8 @@ namespace Nexo.Service.Demo
                     if (!s.GetProperty("en_curso").GetBoolean()) break;
                     await Task.Delay(100);
                 }
-                var versiones = CopiaVersionada.Listar(destinoVence, out _);
-                Check(versiones.Count == 1 && CopiaVersionada.Verificar(destinoVence).Correcto,
+                var versiones = CopiaVersionada.Listar(AlmacenDePrueba(destinoVence), out _);
+                Check(versiones.Count == 1 && CopiaVersionada.Verificar(AlmacenDePrueba(destinoVence)).Correcto,
                       "la copia terminó sola y dejó una versión válida", versiones.Count.ToString());
                 var fin = (await PedirSenuelos(vence, "copia.estado", null)).R!.Value;
                 Check(!fin.GetProperty("en_curso").GetBoolean() && fin.GetProperty("ultima_correcta").ValueKind != JsonValueKind.Null,
@@ -128,7 +131,7 @@ namespace Nexo.Service.Demo
                 bool hayDisco = true;
                 var sinDisco = new ModuloCopia(() => (new[] { docs }, Array.Empty<CarpetaSinSenuelo>()), Path.Combine(raiz, "sin-disco"), 3, null, new EscritorFalso(), reloj: () => ahora,
                                                copiar: (c, t, ct) => { puerta3.Wait(); return CopiaVersionada.Copiar(c, t, ct); },   // atascada, como el disco caído
-                                               destinoDisponible: _ => hayDisco, proteger: _ => null) { IntervaloDeVigilancia = TimeSpan.FromMilliseconds(50) };
+                                               destinoDisponible: _ => hayDisco, proteger: (_, _) => null, duenoDe: _ => ClaveDePrueba) { IntervaloDeVigilancia = TimeSpan.FromMilliseconds(50) };
                 Task<(bool Ok, int Codigo, JsonElement? R)> pedida = PedirSenuelos(sinDisco, "copia.hacer", null);
                 await Task.Delay(300);
                 Check((await PedirSenuelos(sinDisco, "copia.estado", null)).R!.Value.GetProperty("en_curso").GetBoolean(), "con el disco puesto, la copia (atascada) está en curso");
@@ -158,7 +161,7 @@ namespace Nexo.Service.Demo
                 int llamadas = 0;
                 var tropiezo = new ModuloCopia(() => (new[] { docs }, Array.Empty<CarpetaSinSenuelo>()), Path.Combine(raiz, "tropiezo"), 3, null, new EscritorFalso(), reloj: () => ahora,
                                                copiar: (c, t, ct) => { puerta4.Wait(); return CopiaVersionada.Copiar(c, t, ct); },
-                                               destinoDisponible: _ => System.Threading.Interlocked.Increment(ref llamadas) != 3, proteger: _ => null) { IntervaloDeVigilancia = TimeSpan.FromMilliseconds(50) };
+                                               destinoDisponible: _ => System.Threading.Interlocked.Increment(ref llamadas) != 3, proteger: (_, _) => null, duenoDe: _ => ClaveDePrueba) { IntervaloDeVigilancia = TimeSpan.FromMilliseconds(50) };
                 Task<(bool Ok, int Codigo, JsonElement? R)> sana = PedirSenuelos(tropiezo, "copia.hacer", null);
                 await Task.Delay(600);
                 puerta4.Set();

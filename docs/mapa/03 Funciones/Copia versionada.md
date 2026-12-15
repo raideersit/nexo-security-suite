@@ -28,6 +28,7 @@ Tipos de evento: `copia-hecha`, `copia-sospechosa`, `copia-fallida`. Ver [Evento
 - No hay método para restaurar a propósito: el servicio corre como SYSTEM y no debe escribir donde le diga un cliente.
 - El destino es siempre el configurado, nunca una ruta del cliente.
 - La carpeta de copias solo la cambian SYSTEM y administradores (aun así, un administrador podría borrarla).
+- Un almacén por usuario: `<destino>\NexoCopiasPorUsuario\<SID>\NexoCopias`. Las carpetas se agrupan por su dueño y cada almacén solo lo lee ese usuario (más SYSTEM y administradores); las carpetas cuyo dueño no es una cuenta de usuario van a `administradores`. El estado, `descartar` y la última copia responden con el almacén de quien llama. El almacén compartido de antes (`<destino>\NexoCopias`, que leían todos los Usuarios) se vuelve solo de administradores en la siguiente copia.
 
 ## Configuración
 `Nexo:Copia` (Activo, Destino, Versiones, CadaHoras, Carpetas). Apagada por omisión.
