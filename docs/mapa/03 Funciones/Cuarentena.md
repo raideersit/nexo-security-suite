@@ -29,5 +29,6 @@ Tipos de evento: `archivo-en-cuarentena`, `archivo-restaurado`, `cuarentena-purg
 ## Seguridad
 - Identidad del llamador ([Identidad del llamador](../01%20Arquitectura/Identidad%20del%20llamador.md)).
 - Todo cambio lleva vista previa y token ([Vista previa, token y aprobación](../01%20Arquitectura/Vista%20previa%2C%20token%20y%20aprobaci%C3%B3n.md)).
+- Cada entrada guarda el SID de quien la puso en cuarentena. `cuarentena.listar`, la restauración y la purga solo muestran y tocan las entradas propias; un administrador con token elevado ve todas. Las entradas de antes de este cambio (sin dueño) son solo de administradores.
 
 Volver a [Mapa de funciones](Mapa%20de%20funciones.md)

@@ -28,6 +28,11 @@ namespace Nexo.Service
     ///     escribible solo por SYSTEM y Administradores (la ACL de %ProgramData%\Nexo, que
     ///     fija el script de instalacion). Si un usuario normal pudiera escribir ahi, podria
     ///     fabricar una entrada valida y hacer que "restaurar" escriba donde quiera.
+    ///  5. Cada entrada guarda el SID de quien la puso en cuarentena (en esa misma carpeta, asi que no se
+    ///     puede falsificar), y solo ese usuario y los administradores (token elevado) la ven, la restauran
+    ///     o la purgan. Antes cualquier usuario veia las rutas de los demas y podia restaurar el archivo de
+    ///     otro donde el pudiera escribir (una carpeta compartida) y leerlo. Las entradas de antes, sin
+    ///     dueno, son solo de administradores.
     /// </summary>
     public sealed class ModuloCuarentena : IModuloDelServicio
     {
@@ -64,7 +69,7 @@ namespace Nexo.Service
                 case "cuarentena.listar":
                     return new
                     {
-                        elementos = _almacen.Listar().Select(e => new
+                        elementos = _almacen.Listar().Where(e => Visible(e, ContextoDeLlamada.Actual)).Select(e => new
                         {
                             id = e.Id, ruta_original = e.RutaOriginal, bytes = e.Bytes, firma = e.Firma, fecha = e.Fecha,
                             vence = e.Fecha + AlmacenDeCuarentena.Retencion
@@ -79,7 +84,8 @@ namespace Nexo.Service
 
                 case "cuarentena.previsualizar-purga":
                 {
-                    VistaPreviaPurga v = _almacen.PrepararPurga();
+                    ContextoDeLlamada? quien = ContextoDeLlamada.Actual;
+                    VistaPreviaPurga v = _almacen.PrepararPurga(e => Visible(e, quien));
                     return Respuesta(v.Describir(), v.HayCambios, v.Elementos.Count, Array.Empty<string>(),
                                      v.HayCambios ? new Plan("purgar", Purgar: v) : null);
                 }
@@ -94,7 +100,8 @@ namespace Nexo.Service
                     // plan aprobo un administrador): solo lo que el podria leer y borrar.
                     using PlanTomado<Plan> tomado = Tomar(p, "poner");
                     Plan plan = tomado.Plan;
-                    ResultadoCuarentena r = await _almacen.AplicarAsync(plan.Poner!, plan.Poner!.Token, ct, new AccesoComoLlamador(tomado.Contexto)).ConfigureAwait(false);
+                    ResultadoCuarentena r = await _almacen.AplicarAsync(plan.Poner!, plan.Poner!.Token, ct, new AccesoComoLlamador(tomado.Contexto),
+                                                                       dueno: tomado.Contexto.Usuario?.Value).ConfigureAwait(false);
                     return new
                     {
                         movidos = r.Movidos.Select(e => new { id = e.Id, ruta_original = e.RutaOriginal }).ToList(),
@@ -165,7 +172,8 @@ namespace Nexo.Service
         private object PrevisualizarRestauracion(JsonElement? p)
         {
             string id = Cadena(Objeto(p), "id", 32);
-            ElementoDeCuarentena? e = _almacen.Listar().FirstOrDefault(x => x.Id == id);
+            // Una entrada de otro usuario se trata igual que una que no existe: no se confirma ni que exista.
+            ElementoDeCuarentena? e = _almacen.Listar().FirstOrDefault(x => x.Id == id && Visible(x, ContextoDeLlamada.Actual));
             if (e is null) throw new ErrorDeComando(ModuloEscaneo.NoExiste, "no existe esa entrada de cuarentena");
 
             var avisos = new List<string>();
@@ -176,6 +184,10 @@ namespace Nexo.Service
 
             return Respuesta("Restaurar " + e.RutaOriginal + " (" + e.Firma + ")", true, 1, avisos, new Plan("restaurar", Restaurar: e));
         }
+
+        /// <summary>Si quien llama puede ver (y por tanto restaurar o purgar) esa entrada. La regla esta en <see cref="AlmacenDeCuarentena.PuedeVer"/>.</summary>
+        private static bool Visible(ElementoDeCuarentena e, ContextoDeLlamada? quien)
+            => quien is not null && AlmacenDeCuarentena.PuedeVer(e, quien.Usuario?.Value, quien.EsAdministrador);
 
         private object Respuesta(string descripcion, bool hayCambios, int elementos, IReadOnlyList<string> avisos, Plan? plan)
         {

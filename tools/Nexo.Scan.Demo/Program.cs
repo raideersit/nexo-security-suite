@@ -471,6 +471,34 @@ namespace Nexo.Scan.Demo
             ResultadoRestauracion alt = await almacen.RestaurarAsync(i2.Id, alterno).ConfigureAwait(false);
             Check(alt.Exito && File.Exists(alterno), "pero si se puede restaurar a otro destino");
 
+            // --- Cada entrada es de quien la puso en cuarentena ---
+            // Antes cualquier usuario veia las rutas de los demas y podia restaurar el archivo de otro donde el pudiera escribir.
+            const string Ana = "S-1-5-21-1111111111-2222222222-3333333333-1001", Beto = "S-1-5-21-1111111111-2222222222-3333333333-1002";
+            Deteccion dAna = Crear(datos, "de-ana.exe");
+            VistaPreviaCuarentena vAna = almacen.Preparar(new[] { dAna });
+            ElementoDeCuarentena eAna = (await almacen.AplicarAsync(vAna, vAna.Token, dueno: Ana).ConfigureAwait(false)).Movidos[0];
+            ElementoDeCuarentena? leidaAna = almacen.Listar().FirstOrDefault(x => x.Id == eAna.Id);
+            Check(eAna.Dueno == Ana && leidaAna?.Dueno == Ana, "la entrada guarda quien la puso en cuarentena, y se relee del disco");
+            Check(AlmacenDeCuarentena.PuedeVer(leidaAna!, Ana, esAdministrador: false), "su dueno la ve");
+            Check(!AlmacenDeCuarentena.PuedeVer(leidaAna!, Beto, esAdministrador: false), "otro usuario NO la ve (ni puede restaurarla ni purgarla)");
+            Check(AlmacenDeCuarentena.PuedeVer(leidaAna!, Beto, esAdministrador: true), "un administrador con token elevado si");
+            Check(!AlmacenDeCuarentena.PuedeVer(leidaAna!, null, esAdministrador: true), "sin identidad conocida, nadie (ni marcado como administrador)");
+            Deteccion dVieja = Crear(datos, "de-antes.exe");
+            VistaPreviaCuarentena vVieja = almacen.Preparar(new[] { dVieja });
+            string idVieja = (await almacen.AplicarAsync(vVieja, vVieja.Token).ConfigureAwait(false)).Movidos[0].Id;   // sin dueno, como las de antes
+            ElementoDeCuarentena? deAntes = almacen.Listar().FirstOrDefault(x => x.Id == idVieja);
+            Check(deAntes is not null && deAntes.Dueno is null
+                  && !AlmacenDeCuarentena.PuedeVer(deAntes, Ana, false) && AlmacenDeCuarentena.PuedeVer(deAntes, Ana, true),
+                  "una entrada sin dueno (de antes) solo la ven los administradores");
+            // Purga: solo lo que el llamador puede ver.
+            var anaVencida = new AlmacenDeCuarentena(cuarentena, reportes, reloj: () => DateTimeOffset.Now + AlmacenDeCuarentena.Retencion + TimeSpan.FromDays(1));
+            VistaPreviaPurga purgaBeto = anaVencida.PrepararPurga(x => AlmacenDeCuarentena.PuedeVer(x, Beto, false));
+            VistaPreviaPurga purgaAna = anaVencida.PrepararPurga(x => AlmacenDeCuarentena.PuedeVer(x, Ana, false));
+            Check(!purgaBeto.Elementos.Any(x => x.Id == eAna.Id) && purgaAna.Elementos.Any(x => x.Id == eAna.Id) && !purgaAna.Elementos.Any(x => x.Id == idVieja),
+                  "la purga de otro usuario no incluye (ni nombra) la entrada de Ana; la de Ana si, y no la de antes");
+            Check((await almacen.RestaurarAsync(eAna.Id).ConfigureAwait(false)).Exito && (await almacen.RestaurarAsync(idVieja).ConfigureAwait(false)).Exito,
+                  "limpieza de la prueba: las dos entradas se restauran");
+
             // --- Identificadores hostiles ---
             foreach (string malo in new[] { "../../etc/passwd", "..\\..\\x", "", "NO-ES-UN-GUID", new string('a', 31) })
             {
